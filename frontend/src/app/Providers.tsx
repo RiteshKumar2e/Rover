@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LinkProvider } from '@astryxdesign/core/Link'
-import { ToastViewport } from '@astryxdesign/core/Toast'
+import { LayerProvider } from '@astryxdesign/core/Layer'
+// Registers the toast viewport that LayerProvider mounts (toasts are used across the dashboard).
+import '@astryxdesign/core/Toast'
 import { ApiError } from '../services/api'
 import { markSessionExpired } from './sessionNotice'
 import { RouterLink } from './RouterLink'
@@ -39,10 +41,11 @@ export function Providers({ children, client }: { children: ReactNode; client?: 
   return (
     <QueryClientProvider client={qc}>
       <ThemeModeProvider>
-        <LinkProvider component={RouterLink}>
-          <SessionProvider>{children}</SessionProvider>
-          <ToastViewport />
-        </LinkProvider>
+        <LayerProvider>
+          <LinkProvider component={RouterLink}>
+            <SessionProvider>{children}</SessionProvider>
+          </LinkProvider>
+        </LayerProvider>
       </ThemeModeProvider>
     </QueryClientProvider>
   )
