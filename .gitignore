@@ -10,3 +10,8 @@ graphify-out/cache/
 *.db.bak
 .env.bak
 backend/*.bak
+
+# Gradle/Maven build output (e.g. from building test fixtures)
+.gradle/
+target/
+deployment-engine/tests/fixtures/**/build/
