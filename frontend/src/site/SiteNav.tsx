@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { ArrowRight, ChevronDown, Menu, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, Menu, Monitor, Moon, Sun, X } from 'lucide-react'
 import { useSession } from '../app/session'
+import { useThemeMode, type ThemeMode } from '../app/themeMode'
+import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
 import { RoverWordmark } from '../components/RoverLogo'
 import { AVAILABILITY_LABEL, DEVELOPERS, PLATFORM, RESOURCES, SOLUTIONS, type NavLink as Item } from './nav'
 
@@ -77,6 +80,28 @@ function MenuPanel({ menu, id, onNavigate }: { menu: MenuDef; id: string; onNavi
   )
 }
 
+const THEME_LABEL: Record<ThemeMode, string> = { light: 'Light', dark: 'Dark', system: 'System' }
+
+/** Light / Dark / System menu. Same setting as the dashboard's account menu (stored per browser). */
+export function ThemeToggle() {
+  const { mode, setMode } = useThemeMode()
+  const Glyph = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor
+  return (
+    <DropdownMenu alignment="end" menuWidth={200}
+      renderTrigger={(props: object) => (
+        <button type="button" {...props} className="theme-trigger" aria-label={`Theme: ${THEME_LABEL[mode]}`}>
+          <Glyph size={17} aria-hidden="true" /><ChevronDown size={14} aria-hidden="true" className="theme-trigger__chev" />
+        </button>
+      )}>
+      <DropdownMenuRadioGroup label="Theme" value={mode} onChange={(v) => setMode(v as ThemeMode)}>
+        <DropdownMenuRadioItem value="light" label="Light" icon={<Icon icon={Sun} />} />
+        <DropdownMenuRadioItem value="dark" label="Dark" icon={<Icon icon={Moon} />} />
+        <DropdownMenuRadioItem value="system" label="System" description="Follow your device" icon={<Icon icon={Monitor} />} />
+      </DropdownMenuRadioGroup>
+    </DropdownMenu>
+  )
+}
+
 function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { me } = useSession()
   const [expanded, setExpanded] = useState<MenuKey | null>(null)
@@ -103,7 +128,10 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
       }}>
       <div className="mnav__head">
         <Link to="/" onClick={onClose} aria-label="Rover home"><RoverWordmark /></Link>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close navigation"><X size={20} /></button>
+        <div className="mnav__tools">
+          <ThemeToggle />
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close navigation"><X size={20} /></button>
+        </div>
       </div>
       <nav className="mnav__body" aria-label="Main">
         {MENUS.map((m) => (
@@ -236,6 +264,7 @@ export function SiteNav() {
           </ul>
         </nav>
         <div className="site-header__actions">
+          <ThemeToggle />
           {me ? <Link className="btn btn--primary btn--sm" to="/dashboard">Open dashboard</Link> : (
             <>
               <Link className="site-nav__link" to="/login">Sign in</Link>

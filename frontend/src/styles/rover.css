@@ -216,6 +216,15 @@ html {
 }
 .mnav__head { display: flex; align-items: center; justify-content: space-between; height: var(--rv-header-h); padding: 0 var(--rv-gutter); border-bottom: 1px solid var(--rv-line); }
 .mnav__head a { text-decoration: none; }
+.mnav__tools { display: flex; align-items: center; gap: 4px; }
+.theme-trigger {
+  display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px 0 10px; border-radius: 6px;
+  background: transparent; color: var(--rv-ink-2); border: 1px solid var(--rv-line); cursor: pointer;
+  transition: background var(--rv-dur-1, 120ms) ease, color var(--rv-dur-1, 120ms) ease;
+}
+.theme-trigger:hover, .theme-trigger[aria-expanded="true"] { background: var(--rv-sunken); color: var(--rv-ink); }
+.theme-trigger:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 2px; }
+.theme-trigger__chev { color: var(--rv-ink-3); }
 .mnav__body { flex: 1; overflow-y: auto; padding: 8px var(--rv-gutter); }
 .mnav__group { border-bottom: 1px solid var(--rv-line); }
 .mnav__trigger, .mnav__link {
@@ -730,3 +739,29 @@ html {
 .logx__row[data-platform] .logx__msg { color: #B4BCFF; font-weight: 500; }
 .logx__row mark { background: rgba(240, 178, 67, 0.35); color: inherit; border-radius: 2px; }
 .logx__row mark.is-current { background: #F0B243; color: #14161C; }
+
+/* ---- credits ("Built by") -------------------------------------------------------------------- */
+.credits { border-top: 1px solid var(--rv-line); }
+.credits__inner {
+  max-width: calc(var(--rv-measure) + 2 * var(--rv-gutter)); margin: 0 auto; padding: 24px var(--rv-gutter);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+}
+.credits__by { margin: 0; display: flex; align-items: baseline; gap: 10px; }
+.credits__eyebrow { font: 500 0.6875rem/1 var(--rv-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--rv-ink-3); }
+.credits__name { font: 700 1.0625rem/1.2 var(--rv-brand); color: var(--rv-ink); text-decoration: none; }
+.credits__name:hover { color: var(--rv-accent); }
+.site-footer .credits__links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
+.credit {
+  display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
+  background: var(--rv-paper); border: 1px solid var(--rv-line-2);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 2px 4px -2px rgba(21, 22, 26, 0.12);
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.credit svg { width: 24px; height: 24px; }
+.credit--github { color: light-dark(#181717, #F0F3F6); }
+.credit--linkedin { color: #0A66C2; }
+.credit--web { color: var(--rv-accent); }
+.credit--mail { color: #EA4335; }
+.credit:hover { transform: translateY(-2px); border-color: var(--rv-ink-3); box-shadow: 0 8px 16px -10px rgba(21, 22, 26, 0.35); }
+.credit:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .credit { transition: none; } .credit:hover { transform: none; } }

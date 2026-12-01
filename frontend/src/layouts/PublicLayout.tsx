@@ -3,10 +3,9 @@ import { Link } from 'react-router-dom'
 import { ConsentBanner } from '../features/consent'
 import { RoverWordmark } from '../components/RoverLogo'
 import { SiteNav } from '../site/SiteNav'
+import { Credits } from '../site/Credits'
 import { DEVELOPERS, PLATFORM, RESOURCES, SOLUTIONS } from '../site/nav'
 
-const GITHUB_URL = import.meta.env.VITE_GITHUB_URL as string | undefined
-const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL as string | undefined
 
 type FLink = { label: string; href: string }
 
@@ -25,8 +24,6 @@ function Footer() {
     { title: 'Company', links: [
       ...RESOURCES.map((l) => ({ label: l.title, href: l.href })),
       { label: 'Pricing', href: '/pricing' },
-      ...(GITHUB_URL ? [{ label: 'GitHub', href: GITHUB_URL }] : []),
-      ...(CONTACT_EMAIL ? [{ label: 'Email us', href: `mailto:${CONTACT_EMAIL}` }] : []),
     ] },
   ]
   return (
@@ -46,6 +43,7 @@ function Footer() {
           ))}
         </nav>
       </div>
+      <Credits />
       <div className="site-footer__base">
         <p>Rover is in early development. Plans and quotas shown are proposals and may change.</p>
         <ul>

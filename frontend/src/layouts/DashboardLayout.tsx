@@ -26,6 +26,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp'
 import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav'
 import { VStack } from '@astryxdesign/core/VStack'
 import { useOrgId, useSession } from '../app/session'
+import { isSigningOut } from '../app/sessionNotice'
 import { useThemeMode, type ThemeMode } from '../app/themeMode'
 import { useIsNarrow } from '../hooks/useIsNarrow'
 import { ConsentBanner } from '../features/consent'
@@ -263,7 +264,7 @@ function UserMenu({ compact }: { compact: boolean }) {
       </DropdownMenuGroup>
       <DropdownMenuDivider />
       <DropdownMenuItem label="Sign out" variant="destructive"
-        onClick={async () => { await logout(); navigate('/login') }} />
+        onClick={async () => { await logout(); navigate('/', { replace: true }) }} />
     </DropdownMenu>
   )
 }
@@ -327,7 +328,8 @@ export function DashboardLayout() {
       </Center>
     )
   }
-  if (!me) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
+  // A deliberate sign-out goes to the home page; an expired session goes to sign-in and comes back.
+  if (!me) return <Navigate to={isSigningOut() ? '/' : `/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
   if (!org) {
     return (
       <Center height="100dvh">

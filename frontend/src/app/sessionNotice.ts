@@ -7,6 +7,11 @@ export function markSignedOut() {
   setTimeout(() => { signingOut = false }, 3000)
 }
 
+/** True for a few seconds after the user chose Sign out (guards send them home, not to sign-in). */
+export function isSigningOut() {
+  return signingOut
+}
+
 export function markSessionExpired() {
   if (signingOut) return
   try { sessionStorage.setItem(KEY, 'expired') } catch { /* storage unavailable */ }
