@@ -228,8 +228,9 @@ def list_service_deploys(service_id: str, limit: int = Query(50, le=200), user: 
 def list_org_deploys(org_id: str, status: str | None = None, limit: int = Query(50, le=200),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     membership(db, user, org_id)
+    # Deleted services' deploys stay stored (audit, usage) but are not listed.
     q = select(Deployment, Service.name).join(Service, Service.id == Deployment.service_id).where(
-        Deployment.organization_id == org_id)
+        Deployment.organization_id == org_id, Service.deleted_at.is_(None))
     if status:
         q = q.where(Deployment.status == status)
     rows = db.execute(q.order_by(Deployment.created_at.desc()).limit(limit)).all()

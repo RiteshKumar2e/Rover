@@ -177,6 +177,26 @@ def test_overview_reports_real_counts(user, jobs):
     assert bandwidth["state"] == "not_measured"  # not fabricated
 
 
+def test_deleted_service_drops_out_of_deploy_counts(user, jobs):
+    c = user["client"]
+    p = make_project(c, user["org_id"])
+    keep = c.post("/api/services", json=service_payload(p["id"], name="keep")).json()
+    gone = c.post("/api/services", json=service_payload(p["id"], name="gone")).json()
+    with SessionLocal() as db:
+        db.get(Deployment, gone["deployment"]["id"]).status = "failed"
+        db.commit()
+    ov = c.get(f"/api/orgs/{user['org_id']}/overview").json()
+    assert ov["deployments"]["total"] == 2 and ov["deployments"]["failed_this_period"] == 1
+    assert c.delete(f"/api/services/{gone['id']}").status_code == 204
+    ov = c.get(f"/api/orgs/{user['org_id']}/overview").json()
+    assert ov["deployments"] == {"total": 1, "failed_this_period": 0}
+    assert [d["service_id"] for d in ov["recent_deployments"]] == [keep["id"]]
+    listed = c.get(f"/api/orgs/{user['org_id']}/deploys").json()
+    assert [d["service_id"] for d in listed] == [keep["id"]]
+    with SessionLocal() as db:  # history is kept, only hidden
+        assert db.get(Deployment, gone["deployment"]["id"]) is not None
+
+
 def _sign(body: bytes, secret: str) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 

@@ -140,11 +140,15 @@ def overview(org_id: str, user: User = Depends(current_user), db: Session = Depe
                           .order_by(Service.updated_at.desc())).all()
     acct, lines = usage_report(db, org_id)
     since = acct.current_period_start
-    total = db.scalar(select(func.count()).select_from(Deployment).where(Deployment.organization_id == org_id)) or 0
+    # Only deployments of services that still exist. A deleted service's history stays in the database
+    # (audit, billing usage) but no longer counts on the dashboard.
+    existing = [s.id for s in services]
+    of_existing = (Deployment.organization_id == org_id, Deployment.service_id.in_(existing))
+    total = db.scalar(select(func.count()).select_from(Deployment).where(*of_existing)) or 0
     failed = db.scalar(select(func.count()).select_from(Deployment).where(
-        Deployment.organization_id == org_id, Deployment.status == FAILED, Deployment.created_at >= since)) or 0
+        *of_existing, Deployment.status == FAILED, Deployment.created_at >= since)) or 0
     names = {s.id: s.name for s in services}
-    recent = db.scalars(select(Deployment).where(Deployment.organization_id == org_id)
+    recent = db.scalars(select(Deployment).where(*of_existing)
                         .order_by(Deployment.created_at.desc()).limit(8)).all()
     activity = db.scalars(select(AuditLog).where(AuditLog.organization_id == org_id,
                                                  AuditLog.created_at >= utcnow() - timedelta(days=30))
