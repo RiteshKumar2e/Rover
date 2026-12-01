@@ -1,15 +1,22 @@
-// Renders public/og-image.jpg (1200x630) and public/apple-touch-icon.png (180x180).
+// Renders public/og-image.jpg (1200x630) and public/apple-touch-icon.png (180x180) from the brand mark
+// in public/favicon.svg. Run: node scripts/make-images.mjs  (PW_CHANNEL=msedge to use the system browser)
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
-const mark = `<svg viewBox="0 0 32 32" width="WIDTH" height="WIDTH"><rect width="32" height="32" rx="7" fill="#111827"/><path d="M9 22V10h7.2a4.3 4.3 0 0 1 1.3 8.4L22 22h-3.6l-4-3.4H12.4V22zm3.4-6.3h3.6a1.6 1.6 0 0 0 0-3.2h-3.6z" fill="#fff"/></svg>`
-const og = `<html><body style="margin:0;width:1200px;height:630px;background:#fafafa;font-family:system-ui,Segoe UI,sans-serif;display:flex;flex-direction:column;justify-content:center;padding:0 96px;box-sizing:border-box;border-bottom:12px solid #111827">
-<div style="display:flex;align-items:center;gap:20px">${mark.replaceAll('WIDTH', '72')}<span style="font-size:56px;font-weight:600;color:#111827">Rover</span></div>
-<div style="font-size:64px;font-weight:600;color:#111827;margin-top:48px;line-height:1.1">Your code deserves<br>a better place to run.</div>
-<div style="font-size:30px;color:#4b5563;margin-top:28px">Build. Deploy. Run.</div></body></html>`
-const b = await chromium.launch()
+
+const mark = readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8')
+const sized = (px) => mark.replace('<svg ', `<svg width="${px}" height="${px}" `)
+const fonts = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@500&display=block">'
+const og = `<html><head>${fonts}</head><body style="margin:0;width:1200px;height:630px;box-sizing:border-box;padding:84px 96px;background:#0D0F14;color:#ECEDF0;font-family:'IBM Plex Sans',sans-serif;
+background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:24px 24px;display:flex;flex-direction:column;justify-content:space-between">
+<div style="display:flex;align-items:center;gap:22px">${sized(76)}<span style="font:700 60px/1 Archivo,sans-serif;font-stretch:125%;letter-spacing:-.01em">Rover</span></div>
+<div><div style="font-size:68px;font-weight:500;letter-spacing:-.035em;line-height:1.04">Ship from Git.<br><span style="color:#9CA1AD">See exactly what runs.</span></div>
+<div style="margin-top:28px;font:500 22px 'IBM Plex Mono',monospace;color:#9CA1AD;letter-spacing:.02em">BUILD · HEALTH-CHECK · RUN</div></div></body></html>`
+
+const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {})
 const p = await b.newPage({ viewport: { width: 1200, height: 630 } })
-await p.setContent(og)
-await p.screenshot({ path: 'public/og-image.jpg', type: 'jpeg', quality: 82 })
+await p.setContent(og, { waitUntil: 'networkidle' })
+await p.screenshot({ path: 'public/og-image.jpg', type: 'jpeg', quality: 86 })
 await p.setViewportSize({ width: 180, height: 180 })
-await p.setContent(`<html><body style="margin:0;background:#111827">${mark.replaceAll('WIDTH', '180').replace('rx="7"', 'rx="0"')}</body></html>`)
-await p.screenshot({ path: 'public/apple-touch-icon.png', omitBackground: false })
+await p.setContent(`<html><body style="margin:0;width:180px;height:180px;display:grid;place-items:center;background:#0D0F14">${sized(128)}</body></html>`)
+await p.screenshot({ path: 'public/apple-touch-icon.png' })
 await b.close()

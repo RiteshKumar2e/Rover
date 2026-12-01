@@ -28,7 +28,7 @@ describe('routing', () => {
   it('renders the public homepage with real CTAs', async () => {
     mockApi({ 'GET /api/auth/session': { body: { authenticated: false, me: null } }, 'GET /api/plans': { body: [] } })
     renderRoute('/')
-    expect(await screen.findByRole('heading', { name: 'Your code deserves a better place to run.' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Ship from Git. See exactly what runs.' })).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: /Start building/ })[0]).toHaveAttribute('href', '/register')
   })
 })

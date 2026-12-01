@@ -126,11 +126,11 @@ function SearchBox({ fullWidth = false }: { fullWidth?: boolean }) {
   // Sibling mode: the anchor is a text input, not a button, so the popover is positioned
   // against it via anchorRef instead of wrapping it.
   return (
-    <VStack ref={anchor} width={fullWidth ? '100%' : 280}>
+    <VStack ref={anchor} width={fullWidth ? '100%' : 240}>
       <TextInput
         label="Search"
         isLabelHidden
-        placeholder={fullWidth ? 'Search services, deploys…' : 'Search services, deploys… (Ctrl+K)'}
+        placeholder={fullWidth ? 'Search services, deploys…' : 'Search  ·  Ctrl K'}
         value={q}
         onChange={setQ}
         startIcon="search"
@@ -277,7 +277,7 @@ function DashboardTopNav() {
       heading={<TopNavHeading logo={<RoverMark />} heading="Rover" headingHref="/dashboard" />}
       startContent={narrow ? undefined :
         <HStack gap={1} vAlign="center">
-          <Selector label="Organization" isLabelHidden size="sm" variant="ghost" width={200}
+          <Selector label="Workspace" isLabelHidden size="sm" variant="ghost" width={168}
             value={org?.id} options={(me?.organizations ?? []).map((o) => ({ value: o.id, label: o.name }))}
             onChange={(id) => id && setOrgId(id)} />
           <Text color="secondary">/</Text>

@@ -1,15 +1,13 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Check, Circle, Minus, type LucideIcon } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { Check, Circle, Minus, type LucideIcon } from 'lucide-react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
-import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
-import { Section } from '@astryxdesign/core/Section'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
@@ -23,29 +21,27 @@ export const CONTENT_WIDTH = 1120
 export function Band({ id, children, tone = 'plain', narrow, grid = false }: {
   id?: string; children: ReactNode; tone?: 'plain' | 'muted'; narrow?: boolean; grid?: boolean
 }) {
-  const isNarrow = useIsNarrow()
   return (
-    <Section variant={tone === 'muted' ? 'muted' : 'transparent'} paddingBlock={isNarrow ? 8 : 10}
-      paddingInline={isNarrow ? 4 : 10} dividers={tone === 'muted' ? ['top', 'bottom'] : undefined}
-      className={grid ? 'rover-canvas-grid' : undefined}>
-      <VStack gap={8} maxWidth={narrow ? 760 : CONTENT_WIDTH} id={id}>{children}</VStack>
-    </Section>
+    <section className={`page-band${tone === 'muted' ? ' page-band--muted' : ''}${grid ? ' page-band--hero' : ''}`} id={id}>
+      <div className={`page-band__inner${narrow ? ' page-band__inner--narrow' : ''}`}>
+        <VStack gap={8}>{children}</VStack>
+      </div>
+    </section>
   )
 }
 
 export function SectionHeading({ eyebrow, title, text }: { eyebrow?: string; title: string; text?: ReactNode }) {
   return (
-    <VStack gap={2} maxWidth={680}>
-      {eyebrow ? <span className="rover-eyebrow">{eyebrow}</span> : null}
-      <Heading level={2} type="display-3" textWrap="balance">{title}</Heading>
+    <VStack gap={3} maxWidth={720}>
+      {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
+      <h2 className="section-title">{title}</h2>
       {text ? <Text color="secondary" size="lg" textWrap="pretty">{text}</Text> : null}
     </VStack>
   )
 }
 
 export function AvailabilityBadge({ value }: { value: Availability }) {
-  const variant = value === 'available' ? 'success' : value === 'partial' ? 'warning' : 'neutral'
-  return <Badge label={AVAILABILITY_LABEL[value]} variant={variant} />
+  return <span className={`tag tag--${value}`}>{AVAILABILITY_LABEL[value]}</span>
 }
 
 export function PageHero({ eyebrow, title, lead, availability, actions, aside }: {
@@ -53,18 +49,18 @@ export function PageHero({ eyebrow, title, lead, availability, actions, aside }:
 }) {
   const narrow = useIsNarrow(960)
   const text = (
-    <VStack gap={4} maxWidth={680}>
-      <HStack gap={2} vAlign="center" wrap="wrap">
-        {eyebrow ? <Text type="label" color="accent" weight="semibold">{eyebrow}</Text> : null}
+    <VStack gap={5} maxWidth={720}>
+      <HStack gap={3} vAlign="center" wrap="wrap">
+        {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
         {availability ? <AvailabilityBadge value={availability} /> : null}
       </HStack>
-      <Heading level={1} type="display-2" textWrap="balance">{title}</Heading>
+      <h1 className="page-title">{title}</h1>
       <Text size="lg" color="secondary" textWrap="pretty">{lead}</Text>
       {actions ? <HStack gap={3} wrap="wrap">{actions}</HStack> : null}
     </VStack>
   )
   return (
-    <Band>
+    <Band grid>
       {aside && !narrow ? (
         <Grid columns={2} gap={10} align="center">{text}{aside}</Grid>
       ) : (
@@ -76,28 +72,18 @@ export function PageHero({ eyebrow, title, lead, availability, actions, aside }:
 
 export interface FlowNode { icon: LucideIcon; title: string; detail?: string; muted?: boolean }
 
-/** Left-to-right process diagram that stacks vertically on narrow screens. */
+/** Numbered process strip (left to right, stacking on narrow screens). */
 export function FlowDiagram({ nodes, label }: { nodes: FlowNode[]; label: string }) {
-  const narrow = useIsNarrow(900)
-  const Arrow = narrow ? ArrowDown : ArrowRight
-  const Stack = narrow ? VStack : HStack
   return (
-    <Stack gap={2} align="stretch" aria-label={label} role="list">
-      {nodes.map((n, i) => (
-        <Fragment key={n.title}>
-          <Card padding={4} variant={n.muted ? 'muted' : 'default'} width={narrow ? '100%' : undefined}>
-            <VStack gap={2} role="listitem">
-              <Icon icon={n.icon} color={n.muted ? 'secondary' : 'accent'} />
-              <Text weight="semibold">{n.title}</Text>
-              {n.detail ? <Text type="supporting">{n.detail}</Text> : null}
-            </VStack>
-          </Card>
-          {i < nodes.length - 1 ? (
-            <VStack hAlign="center" vAlign="center"><Icon icon={Arrow} color="secondary" size="sm" /></VStack>
-          ) : null}
-        </Fragment>
+    <ol className="flow" aria-label={label} style={{ ['--n' as string]: nodes.length }}>
+      {nodes.map((n) => (
+        <li key={n.title} data-muted={n.muted ? 'true' : undefined}>
+          <n.icon className="flow__icon" aria-hidden="true" strokeWidth={1.6} />
+          <span className="flow__title">{n.title}</span>
+          {n.detail ? <span className="flow__detail">{n.detail}</span> : null}
+        </li>
       ))}
-    </Stack>
+    </ol>
   )
 }
 
@@ -133,17 +119,10 @@ export function CheckList({ items }: { items: string[] }) {
 /** Panels showing sample data are always labelled as illustrative. */
 export function Illustrative({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="rover-preview-window">
-      <div className="rover-preview-header">
-        <HStack gap={2} vAlign="center">
-          <span className="rover-window-dots" aria-hidden="true">
-            <span className="rover-window-dot" />
-            <span className="rover-window-dot" />
-            <span className="rover-window-dot" />
-          </span>
-          <Text type="code" size="sm" weight="medium">{title}</Text>
-        </HStack>
-        <Badge label="Illustrative" variant="neutral" />
+    <div className="preview">
+      <div className="preview__head">
+        <span>{title}</span>
+        <span className="tag tag--neutral">Illustrative</span>
       </div>
       {children}
     </div>
@@ -217,17 +196,14 @@ export function FeatureGrid({ items, columns = 280 }: {
 
 export function FAQ({ items }: { items: [string, string][] }) {
   return (
-    <VStack gap={2} maxWidth={820}>
+    <div className="faq-list">
       {items.map(([q, a]) => (
-        <Card key={q} padding={4}>
-          <Collapsible defaultIsOpen={false} trigger={<Text weight="semibold">{q}</Text>}>
-            <VStack paddingBlockStart={2}>
-              <Text color="secondary">{a}</Text>
-            </VStack>
-          </Collapsible>
-        </Card>
+        <details key={q}>
+          <summary>{q}</summary>
+          <p>{a}</p>
+        </details>
       ))}
-    </VStack>
+    </div>
   )
 }
 
@@ -235,19 +211,18 @@ export function CTABand({ title, text, primary = { label: 'Start building', href
   secondary }: { title: string; text?: string; primary?: { label: string; href: string };
   secondary?: { label: string; href: string } }) {
   return (
-    <Band tone="muted">
-      <Card padding={8}>
-        <HStack gap={6} hAlign="between" vAlign="center" wrap="wrap">
-          <VStack gap={2} maxWidth={600}>
-            <Heading level={2} type="display-3">{title}</Heading>
-            {text ? <Text color="secondary" size="lg">{text}</Text> : null}
-          </VStack>
-          <HStack gap={3} wrap="wrap">
-            <Button label={primary.label} variant="primary" size="lg" href={primary.href} />
-            {secondary ? <Button label={secondary.label} size="lg" variant="secondary" href={secondary.href} /> : null}
-          </HStack>
-        </HStack>
-      </Card>
+    <Band>
+      <div className="cta-band">
+        <span className="crop crop--tl" aria-hidden="true" /><span className="crop crop--br" aria-hidden="true" />
+        <VStack gap={2} maxWidth={600}>
+          <h2 className="section-title">{title}</h2>
+          {text ? <Text color="secondary" size="lg">{text}</Text> : null}
+        </VStack>
+        <div className="cta-band__actions">
+          <Button label={primary.label} variant="primary" size="lg" href={primary.href} />
+          {secondary ? <Button label={secondary.label} size="lg" variant="secondary" href={secondary.href} /> : null}
+        </div>
+      </div>
     </Band>
   )
 }

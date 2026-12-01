@@ -1,63 +1,56 @@
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Badge } from '@astryxdesign/core/Badge'
-import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
-import { Divider } from '@astryxdesign/core/Divider'
-import { Grid } from '@astryxdesign/core/Grid'
-import { Heading } from '@astryxdesign/core/Heading'
-import { HStack } from '@astryxdesign/core/HStack'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
-import { Text } from '@astryxdesign/core/Text'
-import { VStack } from '@astryxdesign/core/VStack'
 import { QueryState } from '../components/QueryState'
 import { get } from '../services/api'
 import { quotaValue } from '../services/format'
 import type { Plan } from '../types/api'
+
+function entitlementText(e: Plan['entitlements'][number]): string {
+  if (e.key === 'sleep_after_idle_minutes') return e.value > 0 ? `After ${e.value} min idle` : 'Never'
+  return `${quotaValue(e.value, e.unit)}${e.key === 'instance_hours' && e.value > 0 ? ' / month, shared' : ''}`
+}
+
+function price(plan: Plan): { amount: string; note: string } {
+  if (plan.price_cents_monthly === 0) return plan.is_available ? { amount: 'Free', note: 'No card required' } : { amount: '—', note: 'Pricing not set' }
+  return { amount: `$${(plan.price_cents_monthly / 100).toFixed(0)}`, note: 'per month' }
+}
 
 /** Plans and limits come from the server's plan/entitlement tables; nothing is hardcoded here. */
 export function PlanCards() {
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => get<Plan[]>('/api/plans') })
   return (
     <QueryState query={plans} rows={2}>
-      {(data) => (
-        <Grid columns={{ minWidth: 300 }} gap={4}>
-          {data.map((plan) => (
-            <Card key={plan.id} padding={6}>
-              <VStack gap={4}>
-                <VStack gap={1}>
-                  <HStack gap={2} vAlign="center">
-                    <Heading level={3}>{plan.name}</Heading>
-                    <Badge variant={plan.is_available ? 'success' : 'neutral'}
-                      label={plan.is_available ? 'Available' : 'Proposed'} />
-                  </HStack>
-                  <Text color="secondary">{plan.description}</Text>
-                </VStack>
-                <Text size="2xl" weight="semibold">
-                  {plan.price_cents_monthly === 0
-                    ? plan.is_available ? 'Free' : 'Pricing not set'
-                    : `$${(plan.price_cents_monthly / 100).toFixed(0)} / month`}
-                </Text>
-                <Divider />
-                <MetadataList label={{ position: 'start', width: 200 }}>
+      {(data) => data.length === 0 ? (
+        <p className="muted">No plans are configured on this installation yet.</p>
+      ) : (
+        <div className="plans" style={{ ['--plans' as string]: Math.min(data.length, 3) }}>
+          {data.map((plan) => {
+            const p = price(plan)
+            return (
+              <section key={plan.id} className={`plan${plan.is_available ? '' : ' plan--proposed'}`} aria-labelledby={`plan-${plan.id}`}>
+                <header className="plan__head">
+                  <h3 id={`plan-${plan.id}`}>{plan.name}</h3>
+                  <span className={`tag ${plan.is_available ? 'tag--available' : 'tag--planned'}`}>
+                    {plan.is_available ? 'Available' : 'Proposed'}
+                  </span>
+                </header>
+                <p className="plan__desc">{plan.description}</p>
+                <p className="plan__price"><span>{p.amount}</span> <small>{p.note}</small></p>
+                <dl className="plan__list">
                   {plan.entitlements.map((e) => (
-                    <MetadataListItem key={e.key} label={e.label}>
-                      <Text hasTabularNumbers>
-                        {e.key === 'sleep_after_idle_minutes'
-                          ? e.value > 0 ? `After ${e.value} min idle` : 'Never'
-                          : `${quotaValue(e.value, e.unit)}${e.key === 'instance_hours' && e.value > 0 ? ' / month, shared' : ''}`}
-                      </Text>
-                    </MetadataListItem>
+                    <div key={e.key}>
+                      <dt>{e.label}</dt>
+                      <dd>{entitlementText(e)}</dd>
+                    </div>
                   ))}
-                </MetadataList>
-                {plan.is_available ? (
-                  <Button label="Start deploying" variant="primary" href="/register" />
-                ) : (
-                  <Button label="Not yet available" isDisabled />
-                )}
-              </VStack>
-            </Card>
-          ))}
-        </Grid>
+                </dl>
+                {plan.is_available
+                  ? <Link className="btn btn--primary btn--block" to="/register">Start deploying</Link>
+                  : <button type="button" className="btn btn--secondary btn--block" disabled>Not yet available</button>}
+              </section>
+            )
+          })}
+        </div>
       )}
     </QueryState>
   )
