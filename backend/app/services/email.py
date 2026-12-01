@@ -12,11 +12,14 @@ log = logging.getLogger("rover.email")
 OUTBOX: list[EmailMessage] = []
 
 
-def send_email(to: str, subject: str, body: str) -> None:
+def send_email(to: str, subject: str, body: str, html: str | None = None) -> None:
+    """``body`` is the plain-text version; ``html`` (optional) is shown by mail apps that support it."""
     s = get_settings()
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = s.email_from, to, subject
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
     if s.email_backend == "smtp":
         if not s.smtp_host:
             raise RuntimeError("EMAIL_BACKEND=smtp requires SMTP_HOST")

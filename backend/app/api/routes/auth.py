@@ -31,6 +31,7 @@ from app.security.sessions import (
 )
 from app.services.audit import audit
 from app.services import oauth
+from app.services import email_templates
 from app.services.email import send_email
 from app.services.quotas import ensure_billing_account
 
@@ -120,13 +121,12 @@ def _resend_wait(db: Session, user: User, purpose: str) -> int:
     return max(0, int((last + OTP_RESEND_AFTER - utcnow()).total_seconds()))
 
 
+def _deliver(to: str, mail: email_templates.Email) -> None:
+    send_email(to, mail.subject, mail.text, mail.html)
+
+
 def _send_signin_code(user: User, code: str) -> None:
-    minutes = int(OTP_TTL.total_seconds() // 60)
-    send_email(user.email, f"{code} is your Rover sign-in code",
-               f"Your Rover sign-in code is:\n\n    {code}\n\n"
-               f"Enter it in the Rover window that asked for it. It expires in {minutes} minutes.\n\n"
-               "If you didn't just try to sign in, someone may have access to your Google account. "
-               "Don't share this code.")
+    _deliver(user.email, email_templates.signin_code(user.email, code, int(OTP_TTL.total_seconds() // 60)))
 
 
 def _send_verification(db: Session, user: User) -> None:
@@ -134,12 +134,7 @@ def _send_verification(db: Session, user: User) -> None:
     code = _issue_otp(db, user)
     token = _issue_email_token(db, user, "verify_email", timedelta(hours=48))
     link = f"{get_settings().app_url}/verify-email?token={token}"
-    minutes = int(OTP_TTL.total_seconds() // 60)
-    send_email(user.email, f"{code} is your Rover verification code",
-               f"Your Rover verification code is:\n\n    {code}\n\n"
-               f"Enter it in the Rover window that asked for it. It expires in {minutes} minutes.\n\n"
-               f"Or confirm with this link (valid for 48 hours):\n{link}\n\n"
-               "If you didn't create a Rover account, you can ignore this email.")
+    _deliver(user.email, email_templates.verify_email(user.email, code, int(OTP_TTL.total_seconds() // 60), link, 48))
 
 
 def _slugify(text: str) -> str:
@@ -343,9 +338,7 @@ def forgot_password(body: EmailIn, request: Request, db: Session = Depends(get_d
     if user:  # same response either way: no account enumeration
         token = _issue_email_token(db, user, "reset_password", timedelta(hours=1))
         link = f"{get_settings().app_url}/reset-password?token={token}"
-        send_email(user.email, "Reset your Rover password",
-                   f"Use this link to choose a new password:\n\n{link}\n\nIt expires in 1 hour. "
-                   "If you did not request this, ignore this email.")
+        _deliver(user.email, email_templates.reset_password(user.email, link, 1))
         db.commit()
     return {"status": "accepted"}
 

@@ -180,8 +180,8 @@ def test_api_timestamps_are_timezone_aware(client):
 
 
 def _latest_code() -> str:
-    from app.services import email as email_svc
-    return email_svc.OUTBOX[-1]["Subject"].split()[0]
+    from tests.conftest import latest_code
+    return latest_code()
 
 
 def test_email_otp_verifies_signed_in_user(client):

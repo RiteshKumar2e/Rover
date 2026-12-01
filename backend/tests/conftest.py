@@ -82,8 +82,19 @@ def register(client: TestClient, email="ada@example.com", password=TEST_PASSWORD
     return r.json()
 
 
+def email_text(msg) -> str:
+    """Plain-text part of a sent email (they are multipart: text + HTML)."""
+    return msg.get_body(preferencelist=("plain",)).get_content()
+
+
+def latest_code() -> str:
+    """The 6-digit code in the most recent email (never in the subject)."""
+    import re
+    return re.search(r"code: (\d{6})", email_text(email_svc.OUTBOX[-1])).group(1)
+
+
 def latest_token(kind: str) -> str:
-    body = email_svc.OUTBOX[-1].get_content()
+    body = email_text(email_svc.OUTBOX[-1])
     return body.split(f"/{kind}?token=")[1].split()[0]
 
 

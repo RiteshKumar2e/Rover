@@ -92,8 +92,8 @@ def test_callback_url_override(monkeypatch):
 
 
 def _code() -> str:
-    from app.services import email as email_svc
-    return email_svc.OUTBOX[-1]["Subject"].split()[0]
+    from tests.conftest import latest_code
+    return latest_code()
 
 
 def _google_callback(c, nxt="/dashboard/services"):
@@ -112,7 +112,9 @@ def test_google_sign_in_needs_the_emailed_code_every_time(client, providers):
         assert c.get("/api/auth/signin-code").json() == {"email": "octo@example.com", "provider": "google"}
         code = _code()
         from app.services import email as email_svc
-        assert "sign-in code" in email_svc.OUTBOX[-1]["Subject"]
+        msg = email_svc.OUTBOX[-1]
+        assert msg["Subject"] == "Your Rover sign-in code" and code not in msg["Subject"]  # never in the subject
+        assert code in msg.get_body(preferencelist=("html",)).get_content()
         wrong = "000000" if code != "000000" else "111111"
         assert c.post("/api/auth/signin-code/verify", json={"code": wrong}).status_code == 400
         assert c.get("/api/auth/me").status_code == 401
