@@ -71,3 +71,23 @@ def test_generated_domain_moves_to_the_new_base_domain(user, jobs, monkeypatch):
     after = c.get(f"/api/services/{svc['id']}/domains").json()
     assert after[0]["hostname"] == f"{svc['slug']}.riteshkr.xyz" and after[0]["certificate_status"] == "edge"
     assert pipeline.sync_generated_domains() == 0  # idempotent
+
+
+def test_service_url_ignores_quick_tunnel_when_a_domain_serves_services(user, jobs, monkeypatch):
+    from app.core.db import SessionLocal
+    from app.models import Domain, Service
+    from tests.conftest import make_project, service_payload
+    c = user["client"]
+    svc = c.post("/api/services", json=service_payload(make_project(c, user["org_id"])["id"])).json()
+    with SessionLocal() as db:  # a leftover per-service Quick Tunnel row from an earlier run
+        row = db.get(Service, svc["id"])
+        db.add(Domain(service_id=row.id, organization_id=row.organization_id, hostname="old-words.trycloudflare.com",
+                      kind="tunnel", verification_token="t", certificate_status="issued"))
+        db.commit()
+    s = get_settings()
+    monkeypatch.setattr(s, "service_tunnels", True)
+    assert c.get(f"/api/services/{svc['id']}").json()["url"] == "https://old-words.trycloudflare.com"
+    monkeypatch.setattr(s, "service_tunnels", False)
+    monkeypatch.setattr(s, "deployment_base_domain", "riteshkr.xyz")
+    monkeypatch.setattr(s, "deployment_url_scheme", "https")
+    assert c.get(f"/api/services/{svc['id']}").json()["url"] == f"https://{svc['slug']}.riteshkr.xyz"

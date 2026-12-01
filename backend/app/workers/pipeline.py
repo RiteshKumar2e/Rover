@@ -545,8 +545,19 @@ def remove_tunnel(slug: str, service_id: str) -> None:
 
 
 def refresh_tunnels() -> None:
-    """Re-read tunnel URLs for live services in this region (they change after a reboot or tunnel restart)."""
+    """Re-read tunnel URLs for live services in this region (they change after a reboot or tunnel restart).
+    With SERVICE_TUNNELS off (a real domain serves <slug>.<base>), leftover per-service Quick Tunnels
+    from earlier runs are removed: their containers and their "tunnel" domain rows."""
     if not get_settings().service_tunnels:
+        with SessionLocal() as db:
+            stale = db.execute(select(Service.slug, Service.id).join(Domain, Domain.service_id == Service.id).where(
+                Domain.kind == "tunnel", Service.region == get_settings().region).distinct()).all()
+        for slug, sid in stale:
+            try:
+                remove_tunnel(slug, sid)
+                log.info("removed leftover quick tunnel for %s", slug)
+            except Exception:  # noqa: BLE001
+                log.exception("could not remove leftover tunnel for %s", slug)
         return
     with SessionLocal() as db:
         live = [(svc.slug, svc.id) for svc in db.scalars(select(Service).where(

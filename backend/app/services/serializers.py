@@ -20,7 +20,10 @@ def tunnel_url(svc: Service) -> str | None:
 
 def service_url(svc: Service) -> str:
     s = get_settings()
-    return tunnel_url(svc) or f"{s.deployment_url_scheme}://{svc.slug}.{s.deployment_base_domain}"
+    # A temporary per-service Quick Tunnel URL is only used while SERVICE_TUNNELS is on; with a real
+    # domain (compose.edge.yml) the service's URL is always <slug>.<DEPLOYMENT_BASE_DOMAIN>.
+    tunnel = tunnel_url(svc) if s.service_tunnels else None
+    return tunnel or f"{s.deployment_url_scheme}://{svc.slug}.{s.deployment_base_domain}"
 
 
 def service_dict(svc: Service) -> dict:
