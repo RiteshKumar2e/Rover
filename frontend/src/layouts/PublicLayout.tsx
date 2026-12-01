@@ -4,6 +4,7 @@ import { ConsentBanner } from '../features/consent'
 import { RoverWordmark } from '../components/RoverLogo'
 import { SiteNav } from '../site/SiteNav'
 import { Credits } from '../site/Credits'
+import { ScrollToTop } from '../site/ScrollToTop'
 import { DEVELOPERS, PLATFORM, RESOURCES, SOLUTIONS } from '../site/nav'
 
 
@@ -65,6 +66,7 @@ export function PublicLayout() {
         <Outlet />
       </main>
       <Footer />
+      <ScrollToTop />
     </div>
   )
 }

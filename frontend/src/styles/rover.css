@@ -764,3 +764,17 @@ html {
 
 /* Password fields carry Rover's own show/hide toggle; hide Edge's built-in reveal so there's only one eye. */
 input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display: none; }
+
+/* ---- back to top ------------------------------------------------------------------------------ */
+.to-top {
+  position: fixed; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); z-index: 40;
+  display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 50%; cursor: pointer; color: #fff;
+  background: linear-gradient(135deg, #1FB37A 0%, #2E8FE0 100%);
+  box-shadow: 0 8px 20px -8px rgba(31, 120, 160, 0.55);
+  opacity: 0; transform: translateY(12px) scale(0.9); pointer-events: none;
+  transition: opacity 200ms ease, transform 200ms ease, box-shadow 200ms ease;
+}
+.to-top.is-shown { opacity: 1; transform: none; pointer-events: auto; }
+.to-top:hover { transform: translateY(-2px); box-shadow: 0 12px 24px -8px rgba(31, 120, 160, 0.7); }
+.to-top:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .to-top { transition: opacity 120ms linear; transform: none; } }
