@@ -744,12 +744,8 @@ html {
 .credits { border-top: 1px solid var(--rv-line); }
 .credits__inner {
   max-width: calc(var(--rv-measure) + 2 * var(--rv-gutter)); margin: 0 auto; padding: 24px var(--rv-gutter);
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 16px;
 }
-.credits__by { margin: 0; display: flex; align-items: baseline; gap: 10px; }
-.credits__eyebrow { font: 500 0.6875rem/1 var(--rv-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--rv-ink-3); }
-.credits__name { font: 700 1.0625rem/1.2 var(--rv-brand); color: var(--rv-ink); text-decoration: none; }
-.credits__name:hover { color: var(--rv-accent); }
 .site-footer .credits__links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
 .credit {
   display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;

@@ -26,10 +26,6 @@ export function Credits() {
   return (
     <div className="credits">
       <div className="credits__inner">
-        <p className="credits__by">
-          <span className="credits__eyebrow">Built by</span>
-          <a className="credits__name" href="https://riteshkr.info/" target="_blank" rel="noopener noreferrer">Ritesh Kumar</a>
-        </p>
         <ul className="credits__links" aria-label="Ritesh Kumar online">
           {PROFILES.map((p) => (
             <li key={p.key}>
