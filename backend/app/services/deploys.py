@@ -86,6 +86,9 @@ def require_trusted(repo_full_name: str) -> None:
 def create_deployment(db: Session, svc: Service, *, trigger: str, actor_id: str | None,
                       commit_sha: str | None = None, commit_message: str | None = None,
                       rollback_of: Deployment | None = None) -> Deployment:
+    from app.services.project_lifecycle import require_active
+
+    require_active(svc.project)  # suspended (or mid suspend/resume) projects never start builds
     if svc.status == "suspended":
         raise HTTPException(409, "Service is suspended")
     if svc.repository is None:

@@ -15,6 +15,13 @@ class Project(IdMixin, TimestampMixin, SoftDeleteMixin, Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    # active | suspending | suspended | resuming | suspend_failed | resume_failed
+    # (state machine in app/services/project_lifecycle.py)
+    lifecycle_status: Mapped[str] = mapped_column(String(20), default="active", server_default="active",
+                                                  nullable=False)
+    suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # The suspend/resume operation that last changed lifecycle_status.
+    lifecycle_operation_id: Mapped[str | None] = mapped_column(String(32))
 
     services: Mapped[list[Service]] = relationship(back_populates="project")
 
@@ -36,6 +43,8 @@ class Service(IdMixin, TimestampMixin, SoftDeleteMixin, Base):
     current_deployment_id: Mapped[str | None] = mapped_column(String(32))
     container_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_active_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Status the service had when its project was suspended; resume restores exactly this.
+    status_before_suspend: Mapped[str | None] = mapped_column(String(20))
 
     project: Mapped[Project] = relationship(back_populates="services")
     configuration: Mapped[ServiceConfiguration] = relationship(
@@ -44,6 +53,38 @@ class Service(IdMixin, TimestampMixin, SoftDeleteMixin, Base):
     repository: Mapped[RepositoryConnection | None] = relationship(
         back_populates="service", uselist=False, cascade="all, delete-orphan"
     )
+
+
+class ProjectOperation(IdMixin, TimestampMixin, Base):
+    """One suspend or resume of a project. Each affected service is tracked as its own item."""
+    __tablename__ = "project_operations"
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # suspend | resume
+    # running | succeeded | partial | failed
+    status: Mapped[str] = mapped_column(String(16), default="running", nullable=False, index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    items: Mapped[list[ProjectOperationItem]] = relationship(
+        back_populates="operation", cascade="all, delete-orphan", order_by="ProjectOperationItem.created_at")
+
+
+class ProjectOperationItem(IdMixin, TimestampMixin, Base):
+    __tablename__ = "project_operation_items"
+
+    operation_id: Mapped[str] = mapped_column(ForeignKey("project_operations.id", ondelete="CASCADE"), index=True)
+    service_id: Mapped[str] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    # The service's status when the operation started.
+    prior_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    # stop | start (a worker job on the service's region) | none (record-only, nothing was running)
+    action: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending | done | failed
+    detail: Mapped[str | None] = mapped_column(Text)
+
+    operation: Mapped[ProjectOperation] = relationship(back_populates="items")
 
 
 class ServiceConfiguration(IdMixin, TimestampMixin, Base):

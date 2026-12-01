@@ -21,6 +21,7 @@ from app.schemas.resources import (ApplySuggestionIn, DeployIn, EnvVarIn, EnvVar
 from app.security.crypto import decrypt, encrypt, new_token
 from app.security.sessions import SESSION_COOKIE, lookup_session
 from app.services import deploys
+from app.services import project_lifecycle
 from app.services import regions as regions_svc
 from app.services.edge import generated_cert_status
 from app.services.audit import audit
@@ -77,6 +78,7 @@ def list_services(org_id: str, user: User = Depends(current_user), db: Session =
 @router.post("/services", status_code=201)
 def create_service(body: ServiceCreate, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project = get_project(db, user, body.project_id)
+    project_lifecycle.require_active(project)
     org_id = project.organization_id
     if body.deploy_now and user.email_verified_at is None:
         raise HTTPException(403, "Verify your email address before deploying")
@@ -182,6 +184,8 @@ def apply_suggestion(service_id: str, body: ApplySuggestionIn, user: User = Depe
 @router.delete("/services/{service_id}", status_code=204)
 def delete_service(service_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     svc = get_service(db, user, service_id, "admin")
+    if svc.project.lifecycle_status in project_lifecycle.BUSY:
+        raise HTTPException(409, "This service's project is being suspended or resumed. Wait for it to finish.")
     for dep in db.scalars(select(Deployment).where(Deployment.service_id == svc.id,
                                                    Deployment.status.in_(IN_PROGRESS))):
         dep.cancel_requested = True
@@ -277,6 +281,7 @@ def rollback(deployment_id: str, user: User = Depends(verified_user), db: Sessio
 
 def _service_action(service_id: str, action: str, user: User, db: Session) -> dict:
     svc = get_service(db, user, service_id)
+    project_lifecycle.require_active(svc.project)
     if not svc.current_deployment_id:
         raise HTTPException(409, "Service has no successful deployment yet")
     if action in ("restart", "stop") and svc.status not in ("live", "failed"):

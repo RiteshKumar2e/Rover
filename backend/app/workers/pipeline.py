@@ -620,6 +620,100 @@ def _port(db, svc: Service) -> int:
     return int((dep.config_snapshot or {}).get("port") or 10000)
 
 
+# ---- project suspend / resume (one service per job; see app/services/project_lifecycle.py) -----------
+def project_service_operation(item_id: str, job_id: str | None = None) -> str:
+    """Stop (suspend) or start (resume) one service's existing container for a project operation and
+    record the verified outcome on the item. Never removes containers, images, volumes or records."""
+    from app.models import ProjectOperationItem
+    from app.services import project_lifecycle
+
+    eng = engine()
+    with SessionLocal() as db:
+        item = db.get(ProjectOperationItem, item_id)
+        if item is None or item.status != "pending":
+            return "skipped"  # duplicate delivery or already expired
+        op_id = item.operation_id
+        svc = db.get(Service, item.service_id)
+        sink = LogSink(svc.id, svc.current_deployment_id, "deploy")
+        try:
+            if item.action == "stop":
+                ok, detail = _suspend_service(db, eng, svc, sink)
+                if ok:
+                    svc.status_before_suspend, svc.status = item.prior_status, "suspended"
+            else:
+                ok, detail = _resume_service(db, eng, svc, item.prior_status, sink)
+        except Exception as exc:  # docker timeout, engine error, ...
+            log.exception("project %s of service %s failed", item.action, svc.id)
+            ok, detail = False, f"{type(exc).__name__}: {str(exc)[:300]}"
+        item.status, item.detail = ("done" if ok else "failed"), detail
+        db.commit()
+        sink.flush()
+        project_lifecycle.finalize(db, op_id)
+    return "ok" if ok else "failed"
+
+
+def _suspend_service(db, eng: DockerEngine, svc: Service, sink: LogSink) -> tuple[bool, str]:
+    name = _current_container(db, svc)
+    state = eng.inspect_state(name) if name else None
+    if state is not None and state.get("Running"):
+        sink.step("Project suspended: stopping the container (nothing is deleted)")
+        eng.stop_container(name)
+        state = eng.inspect_state(name)
+        if state is not None and state.get("Running"):
+            return False, "The container is still running after docker stop"
+    write_route(svc.slug, [], None)  # unknown host -> Traefik 404, never another service
+    remove_tunnel(svc.slug, svc.id)
+    if state is None:
+        sink.step("Project suspended (no container was running)")
+        return True, "No container was running"
+    sink.step("Service suspended; container stopped")
+    return True, f"Container {name} stopped"
+
+
+def _resume_service(db, eng: DockerEngine, svc: Service, prior: str, sink: LogSink) -> tuple[bool, str]:
+    name = _current_container(db, svc)
+    state = eng.inspect_state(name) if name else None
+    if state is None:
+        # The container is gone (removed by hand, Docker reset). Release the service so it can be deployed.
+        svc.status, svc.status_before_suspend = "failed", None
+        sink.step("Resume failed: the container no longer exists. Deploy the service again.", "error")
+        return False, "The container no longer exists; deploy this service again"
+    if not state.get("Running"):
+        sink.step("Project resumed: starting the container")
+        if not eng.start_container(name):
+            return False, "docker start failed; the service stays suspended"
+    port = _port(db, svc)
+    dep = db.get(Deployment, svc.current_deployment_id)
+    path = (dep.config_snapshot or {}).get("health_check_path") or "/"
+    timeout = get_settings().health_check_timeout_seconds
+    sink.step(f"Waiting for the app to respond on port {port} at {path}")
+    deadline, healthy, detail = time.monotonic() + timeout, False, ""
+    while time.monotonic() < deadline:
+        st = eng.inspect_state(name)
+        if st is None or st.get("Status") in ("exited", "dead"):
+            detail = f"container exited (code {st.get('ExitCode') if st else '?'})"
+            break
+        healthy, detail = http_health(name, port, path)
+        if healthy:
+            break
+        time.sleep(2)
+    if not healthy:
+        if prior == "failed":  # it was failing before the suspension too: restore exactly that
+            svc.status, svc.status_before_suspend = "failed", None
+            sink.step(f"Service started but its health check still fails ({detail}), as before the suspension",
+                      "warn")
+            return True, f"Started; health check still failing as before the suspension ({detail})"
+        eng.stop_container(name)  # back to a clean suspended state so a retry starts fresh
+        sink.step(f"Health check did not pass ({detail}); the service stays suspended", "error")
+        return False, f"Health check did not pass within {timeout}s ({detail}); the service stays suspended"
+    write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{port}")
+    svc.status, svc.status_before_suspend, svc.container_started_at = "live", None, utcnow()
+    db.commit()
+    ensure_tunnel(svc.slug, svc.id, sink)
+    sink.step(f"Service resumed; health check passed ({detail})")
+    return True, f"Running; health check passed ({detail})"
+
+
 def sync_routes(service_id: str) -> None:
     with SessionLocal() as db:
         svc = db.get(Service, service_id)

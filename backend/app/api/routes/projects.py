@@ -2,15 +2,16 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_user, get_project, membership
+from app.api.deps import current_user, get_project, membership, verified_user
 from app.core.db import get_db
 from app.models import AuditLog, Deployment, Organization, Project, Service, User
 from app.models.base import utcnow
 from app.schemas.resources import ProjectIn, ProjectOut, ProjectPatch
+from app.services import project_lifecycle as lifecycle
 from app.services.audit import audit
 from app.services.quotas import usage_report
 from app.services.serializers import deployment_dict, service_dict
@@ -23,7 +24,8 @@ def _project_out(db: Session, p: Project) -> ProjectOut:
     count = db.scalar(select(func.count()).select_from(Service).where(
         Service.project_id == p.id, Service.deleted_at.is_(None))) or 0
     return ProjectOut(id=p.id, organization_id=p.organization_id, name=p.name, description=p.description,
-                      service_count=count, created_at=p.created_at, updated_at=p.updated_at)
+                      service_count=count, lifecycle_status=p.lifecycle_status, suspended_at=p.suspended_at,
+                      created_at=p.created_at, updated_at=p.updated_at)
 
 
 @router.patch("/orgs/{org_id}")
@@ -78,16 +80,57 @@ def update_project(project_id: str, body: ProjectPatch, user: User = Depends(cur
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def delete_project(project_id: str, confirm: str = Query("", description="The project's exact name"),
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = get_project(db, user, project_id, "admin")
-    active = db.scalar(select(func.count()).select_from(Service).where(
-        Service.project_id == p.id, Service.deleted_at.is_(None))) or 0
-    if active:
-        raise HTTPException(409, "Delete this project's services first")
+    if confirm != p.name:
+        raise HTTPException(400, "Type the project's exact name to confirm deletion.")
+    if p.lifecycle_status in lifecycle.BUSY:
+        raise HTTPException(409, "A suspend or resume of this project is in progress. Wait for it to finish.")
+    # Only this project's own, not-yet-deleted services count; nothing else is touched or deleted here.
+    names = [s.name for s in lifecycle.project_services(db, p.id)]
+    if names:
+        shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        raise HTTPException(409, f"This project still has {len(names)} service{'s' if len(names) != 1 else ''} "
+                                 f"({shown}). Delete {'them' if len(names) != 1 else 'it'} from each service's "
+                                 "Settings first; deleting a project never deletes services silently.")
     p.deleted_at = utcnow()
-    audit(db, "project.deleted", org_id=p.organization_id, actor_id=user.id, target_type="project", target_id=p.id)
+    audit(db, "project.deleted", org_id=p.organization_id, actor_id=user.id, target_type="project", target_id=p.id,
+          name=p.name)
     db.commit()
     return Response(status_code=204)
+
+
+# ---- suspend / resume -------------------------------------------------------------------
+def _lifecycle_out(db: Session, p: Project) -> dict:
+    services = lifecycle.project_services(db, p.id)
+    return {
+        "project_id": p.id, "lifecycle_status": p.lifecycle_status, "suspended_at": p.suspended_at,
+        "services": [{"id": s.id, "name": s.name, "status": s.status, "status_before_suspend": s.status_before_suspend}
+                     for s in services],
+        "operation": lifecycle.operation_dict(db, lifecycle.current_operation(db, p)),
+    }
+
+
+@router.get("/projects/{project_id}/lifecycle")
+def project_lifecycle(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    p = get_project(db, user, project_id)
+    lifecycle.expire_stale(db, p)
+    return _lifecycle_out(db, p)
+
+
+@router.post("/projects/{project_id}/suspend", status_code=202)
+def suspend_project(project_id: str, user: User = Depends(verified_user), db: Session = Depends(get_db)):
+    p = get_project(db, user, project_id, "admin")
+    lifecycle.suspend(db, p, user.id)
+    return _lifecycle_out(db, p)
+
+
+@router.post("/projects/{project_id}/resume", status_code=202)
+def resume_project(project_id: str, user: User = Depends(verified_user), db: Session = Depends(get_db)):
+    p = get_project(db, user, project_id, "admin")
+    lifecycle.resume(db, p, user.id)
+    return _lifecycle_out(db, p)
 
 
 @router.get("/orgs/{org_id}/overview")

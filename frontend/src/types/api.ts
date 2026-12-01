@@ -22,14 +22,47 @@ export interface Me {
   organizations: Org[]
 }
 
+export type ProjectLifecycleStatus = 'active' | 'suspending' | 'suspended' | 'resuming' | 'suspend_failed' | 'resume_failed'
+
 export interface Project {
   id: string
   organization_id: string
   name: string
   description: string
   service_count: number
+  lifecycle_status: ProjectLifecycleStatus
+  suspended_at: string | null
   created_at: string
   updated_at: string
+}
+
+export interface ProjectOperationItem {
+  service_id: string
+  service_name: string | null
+  /** The service's status when the operation started. */
+  prior_status: string
+  /** stop / start: a worker job on the real container; none: nothing was running. */
+  action: 'stop' | 'start' | 'none'
+  status: 'pending' | 'done' | 'failed'
+  detail: string | null
+}
+
+export interface ProjectOperation {
+  id: string
+  kind: 'suspend' | 'resume'
+  status: 'running' | 'succeeded' | 'partial' | 'failed'
+  error: string | null
+  created_at: string
+  finished_at: string | null
+  items: ProjectOperationItem[]
+}
+
+export interface ProjectLifecycle {
+  project_id: string
+  lifecycle_status: ProjectLifecycleStatus
+  suspended_at: string | null
+  services: { id: string; name: string; status: ServiceStatus; status_before_suspend: string | null }[]
+  operation: ProjectOperation | null
 }
 
 export type ServiceStatus = 'created' | 'deploying' | 'live' | 'failed' | 'stopped' | 'suspended' | 'deleted'

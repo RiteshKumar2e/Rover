@@ -41,6 +41,11 @@ async def delete_service(ctx, job_id: str, service_id: str) -> str:
     return await _lifecycle("delete_service", job_id, service_id)
 
 
+async def project_service_operation(ctx, job_id: str, item_id: str) -> str:
+    """Suspend or resume one service for a project operation (job_id is the operation item id)."""
+    return await asyncio.to_thread(pipeline.project_service_operation, item_id, job_id)
+
+
 async def sync_routes(ctx, service_id: str) -> None:
     await asyncio.to_thread(pipeline.sync_routes, service_id)
 
@@ -70,7 +75,8 @@ async def reconcile(ctx) -> None:
 
 
 class WorkerSettings:
-    functions = [build_and_deploy, stop_service, start_service, restart_service, delete_service, sync_routes]
+    functions = [build_and_deploy, stop_service, start_service, restart_service, delete_service, sync_routes,
+                 project_service_operation]
     cron_jobs = [
         cron(runtime_sweep, second={0, 30}, run_at_startup=False, unique=True),
         cron(reconcile, minute=set(range(0, 60, 10)), unique=True),

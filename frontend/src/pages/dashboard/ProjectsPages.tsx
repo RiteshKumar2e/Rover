@@ -4,10 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
-import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
@@ -22,9 +20,10 @@ import { Form } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
 import { QueryState } from '../../components/QueryState'
 import { ServiceStatusLabel } from '../../components/Status'
-import { ApiError, del, get, patch, post } from '../../services/api'
+import { ApiError, get, patch, post } from '../../services/api'
 import type { Project, Service } from '../../types/api'
 import { usePageMeta } from '../../hooks/usePageMeta'
+import { ProjectDangerZone, ProjectStatus, useProjectLifecycle } from '../../features/project/ProjectLifecycle'
 
 type ProjectRow = Project & Record<string, unknown>
 type ServiceRow = Service & Record<string, unknown>
@@ -84,6 +83,7 @@ export function ProjectsPage() {
                 {p.description ? <Text type="supporting" maxLines={1}>{p.description}</Text> : null}
               </VStack>
             ) },
+            { key: 'lifecycle_status', header: 'Status', renderCell: (p) => <ProjectStatus status={p.lifecycle_status ?? 'active'} /> },
             { key: 'service_count', header: 'Services', align: 'end', renderCell: (p) => <Text hasTabularNumbers>{p.service_count}</Text> },
             { key: 'updated_at', header: 'Updated', renderCell: (p) => <Timestamp value={p.updated_at} format="relative" /> },
           ]} />
@@ -113,47 +113,38 @@ export function ServicesTable({ services }: { services: Service[] }) {
 
 export function ProjectDetailPage() {
   const { projectId = '' } = useParams()
-  const orgId = useOrgId()
-  const qc = useQueryClient()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const project = useQuery({ queryKey: ['project', projectId],
     queryFn: () => get<Project & { services: Service[] }>(`/api/projects/${projectId}`) })
-  const remove = useMutation({
-    mutationFn: () => del(`/api/projects/${projectId}`),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['projects', orgId] })
-      navigate('/dashboard/projects')
-    },
-  })
+  const lifecycle = useProjectLifecycle(projectId)
   usePageMeta(project.data?.name ?? 'Project')
   return (
     <QueryState query={project}>
-      {(p) => (
-        <VStack gap={6}>
-          <PageHeader title={p.name} description={p.description || undefined}
-            actions={
-              <>
-                <Button label="Settings" onClick={() => setEditing(true)} />
-                <Button label="Add service" variant="primary" icon={<Icon icon={Plus} />} href={`/dashboard/services/new?project=${p.id}`} />
-              </>
-            } />
-          {p.services.length === 0 ? (
-            <EmptyState title="No services in this project" description="Add a web service or static site from a Git repository."
-              actions={<Button label="Add service" variant="primary" href={`/dashboard/services/new?project=${p.id}`} />} />
-          ) : <ServicesTable services={p.services} />}
-          <Card>
-            <VStack gap={3}>
-              <Heading level={3}>Delete project</Heading>
-              <Text color="secondary">Only empty projects can be deleted. Delete its services first.</Text>
-              {remove.error ? <Banner status="error" title={(remove.error as Error).message} /> : null}
-              <HStack><Button label="Delete project" variant="destructive" isDisabled={p.services.length > 0}
-                isLoading={remove.isPending} onClick={() => remove.mutate()} /></HStack>
-            </VStack>
-          </Card>
-          {editing ? <ProjectDialog isOpen project={p} onClose={() => setEditing(false)} /> : null}
-        </VStack>
-      )}
+      {(p) => {
+        const status = lifecycle.data?.lifecycle_status ?? p.lifecycle_status
+        const active = status === 'active'
+        return (
+          <VStack gap={6}>
+            <PageHeader title={p.name} description={p.description || undefined}
+              meta={<ProjectStatus status={status} suspendedAt={lifecycle.data?.suspended_at ?? p.suspended_at} />}
+              actions={
+                <>
+                  <Button label="Settings" onClick={() => setEditing(true)} />
+                  <Button label="Add service" variant="primary" icon={<Icon icon={Plus} />}
+                    href={active ? `/dashboard/services/new?project=${p.id}` : undefined} isDisabled={!active}
+                    tooltip={active ? undefined : 'Resume the project to add services'} />
+                </>
+              } />
+            {p.services.length === 0 ? (
+              <EmptyState title="No services in this project" description="Add a web service or static site from a Git repository."
+                actions={active ? <Button label="Add service" variant="primary" href={`/dashboard/services/new?project=${p.id}`} /> : undefined} />
+            ) : <ServicesTable services={p.services} />}
+            <ProjectDangerZone project={p} services={p.services} onDeleted={() => navigate('/dashboard/projects')} />
+            {editing ? <ProjectDialog isOpen project={p} onClose={() => setEditing(false)} /> : null}
+          </VStack>
+        )
+      }}
     </QueryState>
   )
 }

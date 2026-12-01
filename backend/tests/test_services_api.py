@@ -151,7 +151,9 @@ def test_project_crud(user):
     p = make_project(c, user["org_id"], "Alpha")
     assert c.patch(f"/api/projects/{p['id']}", json={"name": "Beta"}).json()["name"] == "Beta"
     assert [x["name"] for x in c.get(f"/api/orgs/{user['org_id']}/projects").json()] == ["Beta"]
-    assert c.delete(f"/api/projects/{p['id']}").status_code == 204
+    assert c.delete(f"/api/projects/{p['id']}").status_code == 400  # no confirmation
+    assert c.delete(f"/api/projects/{p['id']}", params={"confirm": "beta"}).status_code == 400  # not exact
+    assert c.delete(f"/api/projects/{p['id']}", params={"confirm": "Beta"}).status_code == 204
     assert c.get(f"/api/projects/{p['id']}").status_code == 404
 
 
@@ -159,7 +161,9 @@ def test_project_with_services_cannot_be_deleted(user, jobs):
     c = user["client"]
     p = make_project(c, user["org_id"])
     c.post("/api/services", json=service_payload(p["id"], deploy_now=False))
-    assert c.delete(f"/api/projects/{p['id']}").status_code == 409
+    r = c.delete(f"/api/projects/{p['id']}", params={"confirm": p["name"]})
+    assert r.status_code == 409
+    assert "API Server" in r.json()["detail"] and "1 service" in r.json()["detail"]
 
 
 def test_overview_reports_real_counts(user, jobs):

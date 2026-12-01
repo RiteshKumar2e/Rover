@@ -26,6 +26,9 @@ class ProjectOut(BaseModel):
     name: str
     description: str
     service_count: int
+    # active | suspending | suspended | resuming | suspend_failed | resume_failed
+    lifecycle_status: str = "active"
+    suspended_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

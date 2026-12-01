@@ -6,6 +6,8 @@ from app.models.projects import (
     EnvironmentVariable,
     GitHubInstallation,
     Project,
+    ProjectOperation,
+    ProjectOperationItem,
     Region,
     RepoInspection,
     RepositoryConnection,
@@ -17,6 +19,6 @@ from app.models.system import AuditLog, ContactMessage, Notification, WorkerJob
 __all__ = [
     "AuditLog", "BillingAccount", "ContactMessage", "Deployment", "DeploymentEvent", "Domain", "EmailToken",
     "EnvironmentVariable", "GitHubInstallation", "LogLine", "Notification", "OAuthAccount", "Organization",
-    "OrganizationMember", "Plan", "PlanEntitlement", "Project", "Region", "RepoInspection", "RepositoryConnection", "Service",
+    "OrganizationMember", "Plan", "PlanEntitlement", "Project", "ProjectOperation", "ProjectOperationItem", "Region", "RepoInspection", "RepositoryConnection", "Service",
     "ServiceConfiguration", "ServiceMetric", "UsageRecord", "User", "UserSession", "WorkerJob",
 ]
