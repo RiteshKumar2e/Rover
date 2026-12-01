@@ -115,7 +115,7 @@ describe('launch checklist', () => {
     mockApi({ 'GET /api/auth/session': { body: { authenticated: false, me: null } } })
     renderRoute('/no/such/page')
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
-    expect(document.title).toBe('Page not found · Rover')
+    await waitFor(() => expect(document.title).toBe('Page not found · Rover')) // set in an effect after render
     expect(screen.getByRole('link', { name: 'Go home' })).toHaveAttribute('href', '/')
   })
 
