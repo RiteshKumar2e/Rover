@@ -207,7 +207,7 @@ def finalize(db: Session, op_id: str) -> None:
     status = "succeeded" if not failed else ("failed" if len(failed) == len(acted) else "partial")
     res = db.execute(update(ProjectOperation).where(ProjectOperation.id == op_id, ProjectOperation.status == "running")
                      .values(status=status, finished_at=utcnow(), updated_at=utcnow(),
-                             error=f"{len(failed)} of {len(op.items)} service(s) failed" if failed else None))
+                             error=f"{len(failed)} of {len(acted)} service(s) failed" if failed else None))
     if res.rowcount != 1:
         db.rollback()
         return
