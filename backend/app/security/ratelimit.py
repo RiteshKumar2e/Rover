@@ -58,6 +58,12 @@ def hit(key: str, limit: int, window_s: int = 60) -> bool:
 
 
 def client_ip(request: Request) -> str:
+    """The caller's address. Behind Cloudflare (TRUST_CLOUDFLARE_HEADERS), CF-Connecting-IP is the
+    visitor as Cloudflare saw it; X-Forwarded-For can be prefixed by the client and is not used."""
+    if get_settings().trust_cloudflare_headers:
+        cf = request.headers.get("cf-connecting-ip", "").strip()
+        if cf:
+            return cf[:64]
     return request.client.host if request.client else "unknown"
 
 

@@ -20,10 +20,17 @@ def slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "service"
 
 
+# Subdomains of DEPLOYMENT_BASE_DOMAIN that belong to the platform itself; a service can never take one.
+RESERVED_SLUGS = frozenset({
+    "rover", "app", "api", "www", "admin", "dashboard", "console", "status", "docs", "blog", "mail", "smtp",
+    "ftp", "ns1", "ns2", "cdn", "static", "assets", "auth", "login", "traefik", "grafana", "metrics", "edge",
+})
+
+
 def unique_service_slug(db: Session, name: str) -> str:
     base = slugify(name)
     slug, n = base, 1
-    while db.scalar(select(Service.id).where(Service.slug == slug)):
+    while slug in RESERVED_SLUGS or db.scalar(select(Service.id).where(Service.slug == slug)):
         n += 1
         slug = f"{base}-{n}"
     return slug

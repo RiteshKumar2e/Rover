@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     # Container name of the worker itself; joined to service networks for health checks.
     worker_container: str = Field(default="", alias="ROVER_WORKER_CONTAINER")
     traefik_cert_resolver: str = Field(default="", alias="TRAEFIK_CERT_RESOLVER")
+    # True when TLS ends before Traefik (Cloudflare Tunnel): public URLs stay https, but Traefik serves
+    # customer routes on plain HTTP with no https redirect (the tunnel would loop on it).
+    edge_tls_terminated: bool = Field(default=False, alias="EDGE_TLS_TERMINATED")
+    # Trust Cloudflare's CF-Connecting-IP as the client address (rate limits, audit). Enable only when
+    # every request arrives through Cloudflare (the API is not reachable directly).
+    trust_cloudflare_headers: bool = Field(default=False, alias="TRUST_CLOUDFLARE_HEADERS")
     oci_runtime: str = Field(default="", alias="ROVER_OCI_RUNTIME")  # e.g. runsc (gVisor)
     image_prefix: str = Field(default="rover", alias="ROVER_IMAGE_PREFIX")
     build_timeout_seconds: int = Field(default=1800, alias="BUILD_TIMEOUT_SECONDS")

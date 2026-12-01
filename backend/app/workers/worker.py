@@ -60,6 +60,8 @@ async def on_startup(ctx) -> None:
     await heartbeat(ctx)
     # After a reboot, tunnel containers come back with new URLs; record them.
     asyncio.get_running_loop().run_in_executor(None, pipeline.refresh_tunnels)
+    # Re-apply routes for live services (platform domain / edge TLS mode may have changed).
+    asyncio.get_running_loop().run_in_executor(None, pipeline.sync_all_routes)
 
 
 async def reconcile(ctx) -> None:

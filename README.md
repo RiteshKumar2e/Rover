@@ -216,8 +216,15 @@ powershell -ExecutionPolicy Bypass -File scripts\start-tunnel.ps1 -UpdateEnv
 - Quick Tunnels have no uptime guarantee and are meant for testing.
 - When the laptop sleeps or shuts down, Rover and every deployed service are offline.
 
-A permanent hostname needs a domain and a named Cloudflare Tunnel. The gateway already routes by host name,
-so moving to stable URLs later means only DNS and tunnel configuration, not code changes.
+For a permanent hostname, Rover ships a named-tunnel overlay for **riteshkr.xyz**: `rover.`, `app.` and
+`api.riteshkr.xyz` for the platform, and `<service>.riteshkr.xyz` for each deployed service. Setup (DNS cleanup,
+tunnel token, public hostnames, OAuth callbacks), commands, tests and troubleshooting are in
+[docs/CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md). In short:
+
+```powershell
+# after adding CLOUDFLARE_TUNNEL_TOKEN to backend/.env
+docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml up -d --build
+```
 
 ## 9. Deploy a repository
 

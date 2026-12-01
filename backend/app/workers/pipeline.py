@@ -102,7 +102,11 @@ def _env_for(db, service_id: str) -> tuple[dict[str, str], list[str]]:
 def _hostnames(db, svc: Service) -> list[str]:
     rows = db.scalars(select(Domain).where(Domain.service_id == svc.id, Domain.deleted_at.is_(None),
                                            Domain.verified_at.is_not(None))).all()
-    return [d.hostname for d in rows]
+    # The generated <slug>.<base> is derived from the current DEPLOYMENT_BASE_DOMAIN, so changing the
+    # platform domain (e.g. localhost -> riteshkr.xyz) re-routes existing services on their next sync.
+    generated = f"{svc.slug}.{get_settings().deployment_base_domain}".lower()
+    hosts = [d.hostname for d in rows]
+    return hosts if generated in hosts else [generated, *hosts]
 
 
 def write_route(svc_slug: str, hostnames: list[str], upstream: str | None) -> None:
@@ -113,7 +117,7 @@ def write_route(svc_slug: str, hostnames: list[str], upstream: str | None) -> No
     if upstream is None or not hostnames:
         target.unlink(missing_ok=True)
         return
-    tls = s.deployment_url_scheme == "https"
+    tls = s.deployment_url_scheme == "https" and not s.edge_tls_terminated
     content = dynamic_config(svc_slug, hostnames, upstream, tls, s.traefik_cert_resolver or None)
     tmp = routes / f".{svc_slug}.yml.tmp"
     tmp.write_text(content, encoding="utf-8")
@@ -612,6 +616,18 @@ def sync_routes(service_id: str) -> None:
         name = _current_container(db, svc)
         if name:
             write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{_port(db, svc)}")
+
+
+def sync_all_routes() -> None:
+    """Rewrite the Traefik route of every live service (worker start-up), e.g. after the platform
+    domain or edge TLS mode changed. Only containers this worker knows about are routed."""
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(Service.id).where(Service.status == "live", Service.deleted_at.is_(None))))
+    for sid in ids:
+        try:
+            sync_routes(sid)
+        except Exception as exc:  # one bad service must not block the others
+            log.warning("route sync failed for %s: %s", sid, exc)
 
 
 # ---- runtime agent sweep: logs, metrics, health, metered usage ----------------------------

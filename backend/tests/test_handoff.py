@@ -53,3 +53,15 @@ def test_failure_stage_distinguishes_handoff_build_and_deploy():
     assert failure_stage(_dep(started_at=now, build_status="skipped", image_ref="img")) == "deploy"  # rollback
     assert failure_stage(_dep(started_at=now, build_status="pending")) == "build"
     assert failure_stage(_dep(status="live", started_at=now)) is None
+
+
+def test_turso_dialect_uses_a_queue_pool():
+    # SingletonThreadPool (the inherited default for URLs without a file) closes connections that other
+    # request threads still hold; the libsql driver then panics and parallel API calls return 500.
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.pool import QueuePool
+
+    from app.core.libsql_dialect import SQLiteDialect_libsql
+
+    for url in ("sqlite+libsql://rover-example.turso.io?secure=true", "sqlite+libsql:///tmp/x.db"):
+        assert SQLiteDialect_libsql.get_pool_class(make_url(url)) is QueuePool

@@ -26,6 +26,20 @@ class SQLiteDialect_libsql(SQLiteDialect_pysqlite):
 
         return libsql_dbapi
 
+    @classmethod
+    def get_pool_class(cls, url: URL):
+        """Always a QueuePool (one exclusive connection per checkout).
+
+        The inherited pysqlite logic sees a remote Turso URL as having no database file and picks
+        SingletonThreadPool (meant for ``:memory:``). With more than ``pool_size`` (5) request threads,
+        that pool closes connections other threads are still using, and the libsql driver panics
+        (``Option::unwrap()`` on ``None``). That surfaced as random 500s on parallel dashboard requests
+        (deploys, metrics, regions, logs).
+        """
+        from sqlalchemy.pool import QueuePool
+
+        return QueuePool
+
     def create_connect_args(self, url: URL):
         opts = dict(url.query)
         if url.host:  # remote Turso database
