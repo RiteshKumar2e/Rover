@@ -243,7 +243,6 @@ export function SiteNav() {
     <>
     <header className={`site-header${scrolled || open ? ' is-raised' : ''}`} ref={root}
       onMouseLeave={() => hover(null)}>
-      <a className="skip-link" href="#main">Skip to content</a>
       <div className="site-header__inner">
         <Link to="/" className="site-header__brand" aria-label="Rover home"><RoverWordmark /></Link>
         <nav className="site-nav" aria-label="Main">
