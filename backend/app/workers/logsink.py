@@ -14,6 +14,9 @@ _ERROR = re.compile(r"\b(error|err!|fatal|exception|traceback|failed)\b", re.IGN
 _WARN = re.compile(r"\b(warn|warning|deprecated)\b", re.IGNORECASE)
 
 
+PLATFORM_PREFIX = "==> "
+
+
 def classify(message: str) -> str:
     if _ERROR.search(message):
         return "error"
@@ -47,6 +50,11 @@ class LogSink:
             due = len(self._buf) >= 50 or time.monotonic() - self._last_flush > 0.5
         if due:
             self.flush()
+
+    def step(self, message: str, level: str | None = None) -> None:
+        """A message written by Rover itself (not process output), marked with "==>" so the log
+        viewer can tell platform steps from what the build or app printed."""
+        self(f"{PLATFORM_PREFIX}{message}", level)
 
     def flush(self) -> None:
         with self._lock:

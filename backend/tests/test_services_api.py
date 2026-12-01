@@ -86,8 +86,17 @@ def test_queue_unavailable_fails_honestly(user, monkeypatch):
     svc = c.post("/api/services", json=service_payload(p["id"])).json()
     dep = c.get(f"/api/deploys/{svc['deployment']['id']}").json()
     assert dep["status"] == "failed"
-    assert "build plane" in dep["error_message"]
+    # A hand-off failure is reported as exactly that, never as a build failure.
+    assert dep["failure_stage"] == "handoff" and dep["build_started"] is False
+    assert dep["build_status"] == "skipped"
+    assert dep["error_message"].startswith("The build did not start.")
+    assert "ConnectionRefusedError" in dep["error_message"]
     assert c.get(f"/api/services/{svc['id']}").json()["status"] == "failed"
+    # The Logs tab is not empty: the deploy stream explains why nothing was built.
+    lines = c.get(f"/api/services/{svc['id']}/logs?stream=deploy&deployment_id={dep['id']}").json()
+    assert len(lines) == 1 and lines[0]["level"] == "error"
+    assert "could not submit the deployment to its build worker" in lines[0]["message"]
+    assert c.get(f"/api/services/{svc['id']}/logs?stream=build&deployment_id={dep['id']}").json() == []
 
 
 def test_cancel_queued_deployment(user, jobs):

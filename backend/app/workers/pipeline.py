@@ -232,12 +232,12 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
     build_started = None
     try:
         _move(deployment_id, sm.PREPARING, "Picked up by build worker")
-        deploy_log("Preparing deployment")
+        deploy_log.step("Preparing deployment")
         image_ref = None
         if is_rollback:
             with SessionLocal() as db:
                 image_ref = db.get(Deployment, deployment_id).image_ref
-            deploy_log(f"Rollback: reusing image {image_ref}; no build needed")
+            deploy_log.step(f"Rollback: reusing image {image_ref}; no build needed")
         else:
             repo = snapshot.get("repo") or {}
             token = None
@@ -254,7 +254,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             checkout_dir = os.path.join(workdir, "src")
             with SessionLocal() as db:
                 branch, want_sha = db.get(Deployment, deployment_id).branch, db.get(Deployment, deployment_id).commit_sha
-            build_log(f"Cloning {repo.get('repo_full_name')} ({branch})")
+            build_log.step(f"Cloning {repo.get('repo_full_name')} ({branch})")
             sha = source.checkout(RUNNER, repo["clone_url"], branch, checkout_dir, commit_sha=want_sha,
                                   on_line=build_log, token=token, should_cancel=should_cancel)
             message = source.head_commit_message(RUNNER, checkout_dir)
@@ -262,7 +262,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 d = db.get(Deployment, deployment_id)
                 d.commit_sha, d.commit_message = sha, d.commit_message or message
                 db.commit()
-            build_log(f"Checked out commit {sha[:12]}")
+            build_log.step(f"Checked out commit {sha[:12]}")
 
             context = os.path.normpath(os.path.join(checkout_dir, snapshot.get("root_directory") or ""))
             if not context.startswith(os.path.normpath(checkout_dir)) or not os.path.isdir(context):
@@ -285,14 +285,14 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             if runtime == "auto":
                 raise RuntimeError("Could not determine the runtime. Choose one in the service settings.")
             if detected:
-                build_log(f"Detected {detected.runtime}" + (f" ({detected.framework})" if detected.framework else "")
+                build_log.step(f"Detected {detected.runtime}" + (f" ({detected.framework})" if detected.framework else "")
                           + f" from {', '.join(detected.evidence[:4]) or 'repository files'}; confidence {detected.confidence}")
                 for note in detected.notes:
-                    build_log(f"Note: {note}", "warn")
+                    build_log.step(f"Note: {note}", "warn")
             for name, old, new_value in resolution.changed:
-                build_log(f"Updated {name.replace('_', ' ')} from the latest detection: {old!r} -> {new_value!r}")
+                build_log.step(f"Updated {name.replace('_', ' ')} from the latest detection: {old!r} -> {new_value!r}")
             for name in resolution.kept_overrides:
-                build_log(f"Using your {name.replace('_', ' ')} override (detection suggests something else)")
+                build_log.step(f"Using your {name.replace('_', ' ')} override (detection suggests something else)")
             _record_detection(svc_id, snapshot, detected, sha, resolution.changed)
             snapshot["detection"] = detected.to_dict() if detected else None
             snapshot["runtime"] = runtime
@@ -333,7 +333,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             if build_line and build_line.limit not in (-1, None) and build_line.used is not None:
                 remaining = max(60, min(remaining, int((build_line.limit - build_line.used) * 60)))
             if not _BUILD_SLOTS.acquire(blocking=False):
-                build_log(f"Waiting for a free build slot (MAX_CONCURRENT_BUILDS={s.max_concurrent_builds})")
+                build_log.step(f"Waiting for a free build slot (MAX_CONCURRENT_BUILDS={s.max_concurrent_builds})")
                 while not _BUILD_SLOTS.acquire(timeout=5):
                     if should_cancel():
                         raise DeployCancelled()
@@ -351,7 +351,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 d.image_ref = image_ref
                 db.commit()
             build_started = None
-            build_log("Build finished")
+            build_log.step("Build finished")
 
         if should_cancel():
             raise DeployCancelled()
@@ -364,7 +364,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         eng.ensure_network(network, _attachments())
         eng.remove_container(new_container)
         run_env = {**env, "PORT": str(port), "ROVER_SERVICE": slug, "ROVER_DEPLOYMENT_ID": deployment_id}
-        deploy_log(f"Starting container (memory {ram_mb} MB, cpu {cpu_m / 1000:.2f})")
+        deploy_log.step(f"Starting container (memory {ram_mb} MB, cpu {cpu_m / 1000:.2f})")
         eng.run_container(name=new_container, image_ref=image_ref, env=run_env, service_slug=slug,
                           profile=profile, labels={"rover.deployment": deployment_id}, on_line=deploy_log)
         with SessionLocal() as db:
@@ -374,7 +374,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
 
         health_path = snapshot.get("health_check_path") or "/"
         deadline = time.monotonic() + s.health_check_timeout_seconds
-        deploy_log(f"Waiting for the app to respond on port {port} at {health_path}")
+        deploy_log.step(f"Waiting for the app to respond on port {port} at {health_path}")
         healthy, detail = False, ""
         while time.monotonic() < deadline:
             if should_cancel():
@@ -391,7 +391,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             eng.logs_since(new_container, None, deploy_log)
             raise RuntimeError(f"Health check failed after {s.health_check_timeout_seconds}s ({detail}). "
                                f"Make sure the app listens on 0.0.0.0:$PORT ({port}).")
-        deploy_log(f"Health check passed ({detail})")
+        deploy_log.step(f"Health check passed ({detail})")
 
         with SessionLocal() as db:
             svc = db.get(Service, svc_id)
@@ -408,11 +408,11 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             old_container = previous.container_id if previous else None
         if old_container and old_container != new_container:
             eng.remove_container(old_container)
-            deploy_log(f"Retired previous container {old_container}")
+            deploy_log.step(f"Retired previous container {old_container}")
         url = ensure_tunnel(slug, svc_id, deploy_log)
         if url:
-            deploy_log(f"Public URL (temporary Cloudflare Quick Tunnel; changes if the tunnel restarts): {url}")
-        deploy_log("Your service is live")
+            deploy_log.step(f"Public URL (temporary Cloudflare Quick Tunnel; changes if the tunnel restarts): {url}")
+        deploy_log.step("Your service is live")
         _set_job(job_id, status="succeeded", finished_at=utcnow())
         _finish_notify(deployment_id, "live")
         return "live"
@@ -503,7 +503,7 @@ def _store_tunnel(service_id: str, url: str | None) -> None:
 def ensure_tunnel(slug: str, service_id: str, log=None) -> str | None:
     """Start (or reuse) the service's Quick Tunnel and record its current URL. Returns the URL or None."""
     s = get_settings()
-    say = log or (lambda *_a: None)
+    say = getattr(log, "step", log) or (lambda *_a: None)  # tunnel status lines are platform steps
     if not s.service_tunnels:
         return None
     if not s.traefik_container:
@@ -573,7 +573,7 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             write_route(svc.slug, [], None)
             remove_tunnel(svc.slug, svc.id)
             svc.status = "stopped"
-            sink("Service stopped")
+            sink.step("Service stopped")
         elif kind == "start_service" and name:
             ok = eng.start_container(name)
             if ok:
@@ -581,12 +581,12 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
                 svc.status, svc.container_started_at = "live", utcnow()
                 db.commit()
                 ensure_tunnel(svc.slug, svc.id, sink)
-            sink("Service started" if ok else "Service failed to start", None if ok else "error")
+            sink.step("Service started" if ok else "Service failed to start", None if ok else "error")
         elif kind == "restart_service" and name:
             ok = eng.restart_container(name)
             if ok:
                 svc.container_started_at = utcnow()
-            sink("Service restarted" if ok else "Restart failed", None if ok else "error")
+            sink.step("Service restarted" if ok else "Restart failed", None if ok else "error")
         elif kind == "delete_service":
             if name:
                 eng.remove_container(name)

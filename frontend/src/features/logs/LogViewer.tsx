@@ -138,7 +138,7 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
   const [clearedAfter, setClearedAfter] = useState(0)
   const [copied, setCopied] = useState(false)
   const [full, setFull] = useState(false)
-  const [match, setMatch] = useState(0)
+  const [match, setMatch] = useState(-1)
   const box = useRef<HTMLDivElement>(null)
 
   const visible = pausedAt === null ? lines : lines.slice(0, pausedAt)
@@ -147,6 +147,7 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
   const needle = q.trim().toLowerCase()
   const filtered = useMemo(() => {
     const ms = RANGES.find((r) => r.value === range)?.ms ?? 0
+    // eslint-disable-next-line react-hooks/purity -- the time window is relative to when filters change
     const since = ms ? Date.now() - ms : 0
     return shown.filter((l) => (level === 'all' || l.level === level)
       && (!needle || l.message.toLowerCase().includes(needle))
@@ -170,10 +171,9 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
     if (!marks?.length) return
     const next = (match + dir + marks.length) % marks.length
     marks.forEach((m, i) => m.classList.toggle('is-current', i === next))
-    marks[next].scrollIntoView({ block: 'center' })
+    marks[next].scrollIntoView?.({ block: 'center' })
     setMatch(next)
   }, [match])
-  useEffect(() => setMatch(-1), [needle])
   const matchCount = needle ? filtered.reduce((n, l) => n + l.message.toLowerCase().split(needle).length - 1, 0) : 0
 
   const asText = () => filtered.map((l) => `${l.ts} [${l.level.toUpperCase()}] ${l.message}`).join('\n')
@@ -188,12 +188,13 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
       <VStack gap={3}>
         <HStack gap={2} wrap="wrap" vAlign="center" hAlign="between">
           <HStack gap={2} wrap="wrap" vAlign="center">
-            <TextInput label="Search logs" isLabelHidden placeholder="Search logs" value={q} onChange={setQ}
+            <TextInput label="Search logs" isLabelHidden placeholder="Search logs" value={q}
+              onChange={(v) => { setQ(v); setMatch(-1) }}
               startIcon="search" size="sm" width={220} hasClear />
             {needle ? (
               <HStack gap={0.5} vAlign="center">
                 <Text type="supporting" hasTabularNumbers>
-                  {matchCount ? `${Math.max(match, 0) + 1}/${matchCount}` : 'No matches'}
+                  {!matchCount ? 'No matches' : match < 0 ? `${matchCount} match${matchCount === 1 ? '' : 'es'}` : `${match + 1}/${matchCount}`}
                 </Text>
                 <IconButton label="Previous match" size="sm" variant="ghost" icon={<Icon icon={ChevronUp} />}
                   isDisabled={!matchCount} onClick={() => goToMatch(-1)} />
