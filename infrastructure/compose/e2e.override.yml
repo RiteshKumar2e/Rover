@@ -1,0 +1,32 @@
+# End-to-end test stack on the SAME Turso database as Rover (backend/.env). Separate containers only:
+# its own Redis queue, worker and gateway, and the app on 127.0.0.1:8090, so the main stack keeps running.
+#   docker compose -p rover-e2e --env-file backend/.env -f docker-compose.yml -f infrastructure/compose/e2e.override.yml up -d
+# The e2e script creates clearly named test records (e2e@example.com) and deletes them afterwards.
+# Remove the containers with: ... down   (no data lives in this stack)
+name: rover-e2e
+
+x-e2e-env: &e2e-env
+  TRUSTED_REPOS: ${E2E_TRUSTED_REPOS:-render-examples}
+  SERVICE_TUNNELS: "true"
+  EMAIL_BACKEND: console
+
+services:
+  redis:
+    ports: !reset []
+  api:
+    image: rover-api:latest
+    environment:
+      <<: *e2e-env
+  worker:
+    image: rover-worker:latest
+    container_name: rover-e2e-worker
+    environment:
+      <<: *e2e-env
+      ROVER_WORKER_CONTAINER: rover-e2e-worker
+      TRAEFIK_CONTAINER: rover-e2e-traefik
+  traefik:
+    container_name: rover-e2e-traefik
+    ports: !reset []
+  frontend:
+    image: rover-frontend:latest
+    ports: !reset ["127.0.0.1:8090:8080"]

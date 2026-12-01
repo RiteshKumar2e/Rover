@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Bell, BookOpen, FolderKanban, Gauge, Globe, LayoutDashboard, MapPin, Monitor, Moon, Plug, Rocket, Server, Settings,
+  Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, LayoutDashboard, MapPin, Monitor, Moon, Plug, Rocket, Server, Settings,
   Sun, UserRound,
 } from 'lucide-react'
 import { AppShell } from '@astryxdesign/core/AppShell'
@@ -46,6 +46,7 @@ const NAV: { title: string; items: NavItem[]; adminOnly?: boolean }[] = [
     { label: 'Deployments', href: '/dashboard/deployments', icon: Rocket },
     { label: 'Domains', href: '/dashboard/domains', icon: Globe },
     { label: 'Usage', href: '/dashboard/usage', icon: Gauge },
+    { label: 'Infrastructure', href: '/dashboard/infrastructure', icon: Activity },
   ] },
   { title: 'Account', items: [
     { label: 'Integrations', href: '/dashboard/integrations', icon: Plug },

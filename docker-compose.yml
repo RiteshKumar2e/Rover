@@ -21,7 +21,8 @@ x-backend-env-file: &backend-env-file
 # Container-specific overrides on top of backend/.env (hostnames inside the compose network).
 # DATABASE_URL is NOT overridden: API and worker use the Turso database from backend/.env.
 x-backend-overrides: &backend-overrides
-  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}@redis:6379/0
+  # The password comes from REDIS_PASSWORD (backend/.env); it is never written into a URL.
+  REDIS_URL: redis://redis:6379/0
 
 services:
   redis:

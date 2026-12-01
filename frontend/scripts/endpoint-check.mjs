@@ -1,5 +1,7 @@
 // Verifies the four previously failing endpoints from a real browser session.
 import { chromium } from 'playwright'
+// Throwaway users get a random password per run (override with ROVER_TEST_PASSWORD).
+const TEST_PASSWORD = process.env.ROVER_TEST_PASSWORD || `Rv-${globalThis.crypto.randomUUID()}`
 const B = process.argv[2] ?? 'http://127.0.0.1:5199'
 const WATCH = [/\/api\/notifications$/, /\/api\/github\/status/, /\/api\/orgs\/[a-f0-9]+\/projects$/, /\/api\/orgs\/[a-f0-9]+\/overview$/]
 const b = await chromium.launch()
@@ -16,7 +18,7 @@ page.on('response', async (r) => {
     seen.set(w.source, `${r.status()}  cookie=${/rover_session=/.test(headers.cookie ?? '') ? 'sent' : 'MISSING'}  ${path.replace(/[a-f0-9]{32}/, '{org_id}')}`)
   }
 })
-await ctx.request.post(B + '/api/auth/register', { headers: { 'X-Rover-Client': 'web' }, data: { email: `ep-${Date.now()}@example.com`, password: 'correct-horse-9', name: 'EP' } })
+await ctx.request.post(B + '/api/auth/register', { headers: { 'X-Rover-Client': 'web' }, data: { email: `ep-${Date.now()}@example.com`, password: TEST_PASSWORD, name: 'EP' } })
 await page.goto(B + '/dashboard', { waitUntil: 'networkidle' })
 await page.reload({ waitUntil: 'networkidle' })
 await page.goto(B + '/dashboard/settings', { waitUntil: 'networkidle' })

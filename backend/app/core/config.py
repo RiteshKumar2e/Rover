@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     database_url: str = Field(default="", validation_alias=AliasChoices("DATABASE_URL", "TURSO_DATABASE_URL"))
     turso_auth_token: str = Field(default="", alias="TURSO_AUTH_TOKEN")
     redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    # Kept out of REDIS_URL on purpose (no credentials in URLs/config files); added to the URL at load time.
+    redis_password: str = Field(default="", alias="REDIS_PASSWORD")
 
     app_url: str = Field(default="http://localhost:5173", alias="APP_URL")
     api_url: str = Field(default="http://localhost:8000", alias="API_URL")
@@ -107,6 +109,17 @@ class Settings(BaseSettings):
 
     rate_limit_auth_per_minute: int = Field(default=10, alias="RATE_LIMIT_AUTH_PER_MINUTE")
     default_plan_slug: str = Field(default="free", alias="DEFAULT_PLAN_SLUG")
+
+    @model_validator(mode="after")
+    def _redis_auth(self) -> "Settings":
+        """Combine REDIS_URL (host/port/db only) with REDIS_PASSWORD unless the URL already has credentials."""
+        from urllib.parse import quote, urlsplit, urlunsplit
+
+        parts = urlsplit(self.redis_url)
+        if self.redis_password and "@" not in parts.netloc:
+            netloc = f":{quote(self.redis_password, safe='')}@{parts.netloc}"
+            self.redis_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+        return self
 
     @model_validator(mode="after")
     def _turso_only(self) -> "Settings":

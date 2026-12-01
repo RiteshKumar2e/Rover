@@ -4,12 +4,12 @@ import { looksSecret, parseDotenv, toDotenv } from '../features/service/dotenv'
 describe('.env parsing', () => {
   it('reads comments, export, quotes and inline comments', () => {
     const r = parseDotenv([
-      '# database', 'export DATABASE_URL="postgres://u:p@h/db"', "GREETING='hello # not a comment'",
+      '# database', 'export DATABASE_URL="postgres://db.internal:5432/app"', "GREETING='hello # not a comment'",
       'PORT_HINT=3000 # inline', 'MULTI="a\\nb"', '', 'EMPTY=',
     ].join('\n'))
     expect(r.errors).toEqual([])
     expect(Object.fromEntries(r.vars.map((v) => [v.key, v.value]))).toEqual({
-      DATABASE_URL: 'postgres://u:p@h/db', GREETING: 'hello # not a comment', PORT_HINT: '3000', MULTI: 'a\nb', EMPTY: '',
+      DATABASE_URL: 'postgres://db.internal:5432/app', GREETING: 'hello # not a comment', PORT_HINT: '3000', MULTI: 'a\nb', EMPTY: '',
     })
   })
 

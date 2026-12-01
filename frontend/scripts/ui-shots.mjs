@@ -3,6 +3,9 @@
 // Signs in as the seeded demo user, captures desktop + phone, and reports console errors and failed API calls.
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
+// Password of the seeded demo user, from the environment (never stored in the repository).
+const TEST_PASSWORD = process.env.ROVER_DEMO_PASSWORD
+if (!TEST_PASSWORD) throw new Error('Set ROVER_DEMO_PASSWORD to the seeded demo user password')
 
 const out = process.argv[2]
 const B = process.argv[3] ?? 'http://127.0.0.1:5199'
@@ -15,7 +18,7 @@ const sizes = [['desktop', { width: 1440, height: 900 }], ['mobile', { width: 37
 for (const [name, vp] of sizes) {
   const ctx = await b.newContext({ viewport: vp, isMobile: name === 'mobile', hasTouch: name === 'mobile' })
   const login = await ctx.request.post(`${B}/api/auth/login`, {
-    headers: { 'X-Rover-Client': 'web' }, data: { email: 'demo@example.com', password: 'Demo-password-2026' } })
+    headers: { 'X-Rover-Client': 'web' }, data: { email: 'demo@example.com', password: TEST_PASSWORD } })
   if (!login.ok()) throw new Error(`login failed ${login.status()}`)
   const services = await (await ctx.request.get(`${B}/api/orgs/${(await (await ctx.request.get(`${B}/api/auth/me`)).json()).organizations[0].id}/services`)).json()
   const api = services.find((s) => s.name === 'storefront-api')

@@ -435,6 +435,7 @@ export function ServiceDetailPage() {
                       <>
                         <Text color="secondary">·</Text>
                         <Link href={svc.url} isExternalLink>{svc.url.replace(/^https?:\/\//, '')}</Link>
+                        {svc.url_is_temporary ? <Text type="supporting">(temporary tunnel URL)</Text> : null}
                       </>
                     ) : null}
                   </HStack>

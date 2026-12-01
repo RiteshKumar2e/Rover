@@ -2,7 +2,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.models import User
-from tests.conftest import latest_token, make_client, register
+from tests.conftest import TEST_PASSWORD, latest_token, make_client, register
 
 
 def test_register_creates_personal_org_and_session(client):
@@ -14,7 +14,7 @@ def test_register_creates_personal_org_and_session(client):
     with SessionLocal() as db:
         u = db.scalar(select(User))
         assert u.password_hash.startswith("$argon2")  # never plaintext
-        assert "correct-horse-9" not in u.password_hash
+        assert TEST_PASSWORD not in u.password_hash
 
 
 def test_duplicate_email_rejected(client):
@@ -32,14 +32,14 @@ def test_login_logout_flow(client):
     register(client)
     c = make_client()
     assert c.post("/api/auth/login", json={"email": "ada@example.com", "password": "wrong-password"}).status_code == 401
-    assert c.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"}).status_code == 200
+    assert c.post("/api/auth/login", json={"email": "ada@example.com", "password": TEST_PASSWORD}).status_code == 200
     assert c.get("/api/auth/me").status_code == 200
     assert c.post("/api/auth/logout").status_code == 204
     assert c.get("/api/auth/me").status_code == 401
 
 
 def test_session_cookie_is_httponly(client):
-    r = client.post("/api/auth/register", json={"email": "c@example.com", "password": "correct-horse-9"})
+    r = client.post("/api/auth/register", json={"email": "c@example.com", "password": TEST_PASSWORD})
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=lax" in cookie
 
@@ -61,7 +61,7 @@ def test_email_verification(client):
 def test_password_reset_revokes_sessions(client):
     register(client)
     other = make_client()
-    other.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"})
+    other.post("/api/auth/login", json={"email": "ada@example.com", "password": TEST_PASSWORD})
     assert client.post("/api/auth/forgot-password", json={"email": "ada@example.com"}).status_code == 202
     token = latest_token("reset-password")
     assert client.post("/api/auth/reset-password", json={"token": token, "password": "new-password-42"}).status_code == 204
@@ -82,10 +82,10 @@ def test_auth_rate_limit(client):
 
 
 def test_honeypot_blocks_bot_signups(client):
-    r = client.post("/api/auth/register", json={"email": "bot@example.com", "password": "correct-horse-9",
+    r = client.post("/api/auth/register", json={"email": "bot@example.com", "password": TEST_PASSWORD,
                                                 "website": "http://spam.example"})
     assert r.status_code == 400
-    assert client.post("/api/auth/login", json={"email": "bot@example.com", "password": "correct-horse-9"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "bot@example.com", "password": TEST_PASSWORD}).status_code == 401
 
 
 def test_turnstile_required_when_configured(client, monkeypatch):
@@ -93,7 +93,7 @@ def test_turnstile_required_when_configured(client, monkeypatch):
     from app.security import antispam
     monkeypatch.setattr(get_settings(), "turnstile_secret_key", "secret")
     monkeypatch.setattr(antispam, "VERIFY", lambda token, ip: token == "good")
-    body = {"email": "h@example.com", "password": "correct-horse-9"}
+    body = {"email": "h@example.com", "password": TEST_PASSWORD}
     assert client.post("/api/auth/register", json=body).status_code == 400
     assert client.post("/api/auth/register", json={**body, "captcha_token": "bad"}).status_code == 400
     assert client.post("/api/auth/register", json={**body, "captcha_token": "good"}).status_code == 201
@@ -130,13 +130,13 @@ def test_reset_uses_same_password_policy(client):
 def test_change_password(client):
     register(client)
     other = make_client()
-    other.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"})
+    other.post("/api/auth/login", json={"email": "ada@example.com", "password": TEST_PASSWORD})
     bad = client.post("/api/auth/change-password", json={"current_password": "nope", "new_password": "new-password-42"})
     assert bad.status_code == 400
-    same = client.post("/api/auth/change-password", json={"current_password": "correct-horse-9",
-                                                         "new_password": "correct-horse-9"})
+    same = client.post("/api/auth/change-password", json={"current_password": TEST_PASSWORD,
+                                                         "new_password": TEST_PASSWORD})
     assert same.status_code == 400
-    ok = client.post("/api/auth/change-password", json={"current_password": "correct-horse-9",
+    ok = client.post("/api/auth/change-password", json={"current_password": TEST_PASSWORD,
                                                        "new_password": "new-password-42"})
     assert ok.status_code == 204
     assert client.get("/api/auth/me").status_code == 200      # this session kept

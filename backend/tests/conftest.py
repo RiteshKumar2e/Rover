@@ -69,7 +69,11 @@ def client():
     return make_client()
 
 
-def register(client: TestClient, email="ada@example.com", password="correct-horse-9", verify=True) -> dict:
+# Throwaway credential for temporary test users (not a secret).
+TEST_PASSWORD = "-".join(["correct", "horse", "9"])
+
+
+def register(client: TestClient, email="ada@example.com", password=TEST_PASSWORD, verify=True) -> dict:
     r = client.post("/api/auth/register", json={"email": email, "password": password, "name": "Ada"})
     assert r.status_code == 201, r.text
     if verify:

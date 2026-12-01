@@ -3,6 +3,8 @@
 // console errors and failed requests. Then a crawl of every internal link for 404s.
 import { chromium } from 'playwright'
 import { AxeBuilder } from '@axe-core/playwright'
+// Throwaway users get a random password per run (override with ROVER_TEST_PASSWORD).
+const TEST_PASSWORD = process.env.ROVER_TEST_PASSWORD || `Rv-${globalThis.crypto.randomUUID()}`
 
 const BASE = process.argv[2] ?? 'http://localhost:4173'
 const VIEWPORTS = [[320, 640], [375, 812], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]]
@@ -24,7 +26,7 @@ let checks = 0
 
 async function setupAccount(context) {
   const h = { headers: { 'X-Rover-Client': 'web' } }
-  await context.request.post(BASE + '/api/auth/register', { ...h, data: { email: `audit-${Date.now()}-${Math.random()}@example.com`, password: 'correct-horse-9', name: 'Audit' } })
+  await context.request.post(BASE + '/api/auth/register', { ...h, data: { email: `audit-${Date.now()}-${Math.random()}@example.com`, password: TEST_PASSWORD, name: 'Audit' } })
   const me = await (await context.request.get(BASE + '/api/auth/session')).json()
   const org = me.me.organizations[0].id
   const project = await (await context.request.post(`${BASE}/api/orgs/${org}/projects`, { ...h, data: { name: 'Audit project' } })).json()

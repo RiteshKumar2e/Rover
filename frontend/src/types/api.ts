@@ -80,6 +80,7 @@ export interface Service {
   auto_deploy: boolean
   current_deployment_id: string | null
   url: string
+  url_is_temporary?: boolean
   container_started_at: string | null
   created_at: string
   updated_at: string
@@ -155,7 +156,7 @@ export interface Domain {
   service_id: string
   service_name?: string
   hostname: string
-  kind: 'generated' | 'custom'
+  kind: 'generated' | 'custom' | 'tunnel'
   verified: boolean
   verified_at: string | null
   last_checked_at: string | null

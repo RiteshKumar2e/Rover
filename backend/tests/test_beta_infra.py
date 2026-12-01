@@ -6,12 +6,12 @@ from app.core.db import SessionLocal
 from app.models import Domain, Service
 from app.workers import pipeline
 from rover_engine.orchestration.runner import CommandResult
-from tests.conftest import make_client, make_project, register, service_payload
+from tests.conftest import TEST_PASSWORD, make_client, make_project, register, service_payload
 
 
 def test_signup_allowlist_blocks_uninvited_emails(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "signup_allowlist", "ada@example.com, @acme.io")
-    body = {"email": "eve@evil.test.com", "password": "correct-horse-9", "name": "Eve"}
+    body = {"email": "eve@evil.test.com", "password": TEST_PASSWORD, "name": "Eve"}
     r = client.post("/api/auth/register", json={**body, "email": "eve@example.org"})
     assert r.status_code == 403 and "invite list" in r.json()["detail"]
     assert client.post("/api/auth/register", json={**body, "email": "dev@acme.io"}).status_code == 201

@@ -1,0 +1,8 @@
+# GitGuardian / ggshield: test fixtures use throwaway credentials for temporary test users.
+version: 2
+secret:
+  ignored_paths:
+    - "backend/tests/**"
+    - "deployment-engine/tests/**"
+    - "frontend/src/test/**"
+    - "**/*.example"
