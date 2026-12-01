@@ -20,13 +20,14 @@ import { AVAILABILITY_LABEL, type Availability } from './nav'
 
 export const CONTENT_WIDTH = 1120
 
-export function Band({ id, children, tone = 'plain', narrow }: {
-  id?: string; children: ReactNode; tone?: 'plain' | 'muted'; narrow?: boolean
+export function Band({ id, children, tone = 'plain', narrow, grid = false }: {
+  id?: string; children: ReactNode; tone?: 'plain' | 'muted'; narrow?: boolean; grid?: boolean
 }) {
   const isNarrow = useIsNarrow()
   return (
     <Section variant={tone === 'muted' ? 'muted' : 'transparent'} paddingBlock={isNarrow ? 8 : 10}
-      paddingInline={isNarrow ? 4 : 10} dividers={tone === 'muted' ? ['top', 'bottom'] : undefined}>
+      paddingInline={isNarrow ? 4 : 10} dividers={tone === 'muted' ? ['top', 'bottom'] : undefined}
+      className={grid ? 'rover-canvas-grid' : undefined}>
       <VStack gap={8} maxWidth={narrow ? 760 : CONTENT_WIDTH} id={id}>{children}</VStack>
     </Section>
   )
@@ -34,9 +35,9 @@ export function Band({ id, children, tone = 'plain', narrow }: {
 
 export function SectionHeading({ eyebrow, title, text }: { eyebrow?: string; title: string; text?: ReactNode }) {
   return (
-    <VStack gap={2} maxWidth={720}>
-      {eyebrow ? <Text type="label" color="accent" weight="semibold">{eyebrow}</Text> : null}
-      <Heading level={2} textWrap="balance">{title}</Heading>
+    <VStack gap={2} maxWidth={680}>
+      {eyebrow ? <span className="rover-eyebrow">{eyebrow}</span> : null}
+      <Heading level={2} type="display-3" textWrap="balance">{title}</Heading>
       {text ? <Text color="secondary" size="lg" textWrap="pretty">{text}</Text> : null}
     </VStack>
   )
@@ -132,15 +133,20 @@ export function CheckList({ items }: { items: string[] }) {
 /** Panels showing sample data are always labelled as illustrative. */
 export function Illustrative({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Card padding={0}>
-      <VStack>
-        <HStack padding={3} gap={2} hAlign="between" vAlign="center">
-          <Text weight="semibold">{title}</Text>
-          <Badge label="Illustrative" />
+    <div className="rover-preview-window">
+      <div className="rover-preview-header">
+        <HStack gap={2} vAlign="center">
+          <span className="rover-window-dots" aria-hidden="true">
+            <span className="rover-window-dot" />
+            <span className="rover-window-dot" />
+            <span className="rover-window-dot" />
+          </span>
+          <Text type="code" size="sm" weight="medium">{title}</Text>
         </HStack>
-        {children}
-      </VStack>
-    </Card>
+        <Badge label="Illustrative" variant="neutral" />
+      </div>
+      {children}
+    </div>
   )
 }
 
@@ -213,9 +219,13 @@ export function FAQ({ items }: { items: [string, string][] }) {
   return (
     <VStack gap={2} maxWidth={820}>
       {items.map(([q, a]) => (
-        <Collapsible key={q} defaultIsOpen={false} trigger={<Text weight="semibold">{q}</Text>}>
-          <Text color="secondary">{a}</Text>
-        </Collapsible>
+        <Card key={q} padding={4}>
+          <Collapsible defaultIsOpen={false} trigger={<Text weight="semibold">{q}</Text>}>
+            <VStack paddingBlockStart={2}>
+              <Text color="secondary">{a}</Text>
+            </VStack>
+          </Collapsible>
+        </Card>
       ))}
     </VStack>
   )
@@ -226,16 +236,18 @@ export function CTABand({ title, text, primary = { label: 'Start building', href
   secondary?: { label: string; href: string } }) {
   return (
     <Band tone="muted">
-      <HStack gap={6} hAlign="between" vAlign="center" wrap="wrap">
-        <VStack gap={2} maxWidth={640}>
-          <Heading level={2}>{title}</Heading>
-          {text ? <Text color="secondary">{text}</Text> : null}
-        </VStack>
-        <HStack gap={3} wrap="wrap">
-          <Button label={primary.label} variant="primary" size="lg" href={primary.href} />
-          {secondary ? <Button label={secondary.label} size="lg" variant="ghost" href={secondary.href} /> : null}
+      <Card padding={8}>
+        <HStack gap={6} hAlign="between" vAlign="center" wrap="wrap">
+          <VStack gap={2} maxWidth={600}>
+            <Heading level={2} type="display-3">{title}</Heading>
+            {text ? <Text color="secondary" size="lg">{text}</Text> : null}
+          </VStack>
+          <HStack gap={3} wrap="wrap">
+            <Button label={primary.label} variant="primary" size="lg" href={primary.href} />
+            {secondary ? <Button label={secondary.label} size="lg" variant="secondary" href={secondary.href} /> : null}
+          </HStack>
         </HStack>
-      </HStack>
+      </Card>
     </Band>
   )
 }

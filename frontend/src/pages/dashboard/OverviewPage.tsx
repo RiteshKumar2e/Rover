@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { AlertTriangle, Plus, Rocket, Server } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
+import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
@@ -22,11 +23,16 @@ import { actionLabel } from '../../services/format'
 import type { Overview } from '../../types/api'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
-function Stat({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
+function Stat({ label, value, hint, icon }: {
+  label: string; value: number | string; hint?: string; icon: typeof Server
+}) {
   return (
-    <Card>
-      <VStack gap={1}>
-        <Text type="supporting">{label}</Text>
+    <Card className="rover-stat-card" padding={5}>
+      <VStack gap={2}>
+        <HStack hAlign="between" vAlign="center">
+          <Text type="supporting" weight="medium">{label}</Text>
+          <Icon icon={icon} size="sm" color="secondary" />
+        </HStack>
         <Text size="3xl" weight="semibold" hasTabularNumbers>{value}</Text>
         {hint ? <Text type="supporting">{hint}</Text> : null}
       </VStack>
@@ -41,14 +47,18 @@ export function OverviewPage() {
     refetchInterval: 15_000 })
   return (
     <VStack gap={6}>
-      <PageHeader title="Overview" actions={<Button label="New service" variant="primary" icon={<Icon icon={Plus} />} href="/dashboard/services/new" />} />
+      <PageHeader
+        title="Overview"
+        description="Services, recent deployments, and usage for this workspace."
+        actions={<Button label="New service" variant="primary" icon={<Icon icon={Plus} />} href="/dashboard/services/new" />}
+      />
       <QueryState query={overview} rows={4}>
         {(o) => (
           <VStack gap={6}>
             <Grid columns={{ minWidth: 200 }} gap={4}>
-              <Stat label="Active services" value={o.services.live} hint={`${o.services.total} total`} />
-              <Stat label="Total deployments" value={o.deployments.total} />
-              <Stat label="Failed deployments" value={o.deployments.failed_this_period} hint="This billing period" />
+              <Stat label="Active services" value={o.services.live} hint={`${o.services.total} total`} icon={Server} />
+              <Stat label="Total deployments" value={o.deployments.total} hint="All time" icon={Rocket} />
+              <Stat label="Failed deployments" value={o.deployments.failed_this_period} hint="This billing period" icon={AlertTriangle} />
             </Grid>
             <VStack gap={3}>
               <Heading level={2}>Usage this period</Heading>
@@ -89,9 +99,11 @@ export function OverviewPage() {
               </Card>
             </Grid>
             <VStack gap={3}>
-              <Heading level={2}>Recent deployments</Heading>
+              <HStack hAlign="between" vAlign="center">
+                <Heading level={2}>Recent deployments</Heading>
+                <Link href="/dashboard/deployments">All deployments</Link>
+              </HStack>
               <DeploymentsTable deployments={o.recent_deployments} showService />
-              <Link href="/dashboard/deployments">All deployments</Link>
             </VStack>
           </VStack>
         )}

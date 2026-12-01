@@ -84,19 +84,27 @@ function Footer() {
     ] },
   ]
   return (
-    <Section variant="muted" dividers={['top']} padding={8}>
-      <VStack gap={6} maxWidth={1120}>
-        <Grid columns={{ minWidth: 170 }} gap={6}>
-          <VStack gap={2}>
+    <Section variant="muted" dividers={['top']} paddingBlock={10} paddingInline={6}>
+      <VStack gap={8} maxWidth={1120}>
+        <Grid columns={{ minWidth: 165 }} gap={8}>
+          <VStack gap={3}>
             <RoverLogo />
-            <Text color="secondary">Build. Deploy. Run.</Text>
+            <Text type="supporting" color="secondary">
+              Build, deploy, and run web services and static sites from Git.
+            </Text>
           </VStack>
           {columns.map((c) => <FooterColumn key={c.title} title={c.title} links={c.links} />)}
         </Grid>
         <Divider />
-        <Text type="supporting" color="secondary">
-          Rover is in early development. Plans and quotas shown are proposals and may change.
-        </Text>
+        <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
+          <Text type="supporting" color="secondary">
+            Rover is in early development. Plans and quotas shown are proposals and may change.
+          </Text>
+          <HStack gap={4}>
+            <Link href="/status" color="secondary">System status</Link>
+            <Link href="/security" color="secondary">Security</Link>
+          </HStack>
+        </HStack>
       </VStack>
     </Section>
   )

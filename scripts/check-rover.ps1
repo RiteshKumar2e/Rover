@@ -41,7 +41,7 @@ if ($redis) {
 $tunnel = (docker compose --env-file $EnvFile --profile tunnel ps -q cloudflared) | Select-Object -First 1
 if ($tunnel) {
     $logs = (docker logs $tunnel 2>&1) -join "`n"
-    $found = [regex]::Matches($logs, 'https://[a-z0-9-]+\.trycloudflare\.com')
+    $found = [regex]::Matches($logs, 'https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com')
     $url = if ($found.Count) { $found[$found.Count - 1].Value } else { $null }
     $reach = $false
     if ($url) { try { $reach = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "$url/api/status").StatusCode -eq 200 } catch {} }

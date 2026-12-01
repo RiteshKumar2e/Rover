@@ -1,5 +1,6 @@
 import '@astryxdesign/core/reset.css'
 import '@astryxdesign/core/astryx.css'
+import './styles/rover.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'

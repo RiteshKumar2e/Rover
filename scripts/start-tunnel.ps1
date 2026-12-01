@@ -43,11 +43,16 @@ $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 do {
     Start-Sleep -Seconds 2
     $logs = (docker compose --env-file $EnvFile --profile tunnel logs --no-color cloudflared 2>&1) -join "`n"
-    $found = [regex]::Matches($logs, 'https://[a-z0-9-]+\.trycloudflare\.com')
+    $found = [regex]::Matches($logs, 'https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com')
     if ($found.Count) { $url = $found[$found.Count - 1].Value }   # newest URL wins after restarts
-    if ($logs -match 'failed to request quick Tunnel|error="[^"]*429') { Fail "Cloudflare refused the Quick Tunnel request (rate limit or network). Logs:`n$logs" }
+    # cloudflared retries on its own (container restart policy); report progress, keep waiting.
+    $failures = ([regex]::Matches($logs, 'failed to request quick Tunnel')).Count
+    if ($failures -and -not $url) { Write-Host "    Cloudflare did not answer yet (attempt $failures); retrying..." -ForegroundColor Yellow }
 } until ($url -or (Get-Date) -gt $deadline)
-if (-not $url) { Fail "No tunnel URL after $TimeoutSeconds s. Check: docker compose --env-file backend\.env --profile tunnel logs cloudflared" }
+if (-not $url) {
+    $last = ($logs -split "`n" | Where-Object { $_ -match 'failed|error|ERR' } | Select-Object -Last 2) -join "`n"
+    Fail "No tunnel URL after $TimeoutSeconds s. Cloudflare's Quick Tunnel service did not respond (network or rate limit).`n$last`nTry again in a few minutes: scripts\start-tunnel.ps1 -Restart"
+}
 
 # Verify the URL actually reaches Rover through Cloudflare (DNS for new tunnels can take a few seconds).
 $ok = $false

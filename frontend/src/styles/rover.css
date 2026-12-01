@@ -1,0 +1,193 @@
+/* Rover Design System — architectural surfaces, typography polish, and micro-interactions */
+
+:root {
+  --rover-accent-hover: #244bd0;
+  --rover-surface-elevated: light-dark(#ffffff, #181c24);
+  --rover-surface-code: light-dark(#14171c, #0b0d11);
+  --rover-code-text: #e6edf3;
+  --rover-code-muted: #8b949e;
+  --rover-grid-line: light-dark(rgba(23, 25, 28, 0.045), rgba(255, 255, 255, 0.045));
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Subtle architectural grid background for hero & auth canvas */
+.rover-canvas-grid {
+  background-image:
+    linear-gradient(to right, var(--rover-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rover-grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: top center;
+}
+
+/* Product preview window frame */
+.rover-preview-window {
+  background: var(--color-background-surface);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 2px light-dark(rgba(23, 25, 28, 0.04), rgba(0, 0, 0, 0.3)),
+    0 12px 32px -8px light-dark(rgba(23, 25, 28, 0.08), rgba(0, 0, 0, 0.5));
+  overflow: hidden;
+}
+
+.rover-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--color-background-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.rover-window-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rover-window-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--color-border-emphasized);
+}
+
+/* Terminal / log surface inside previews */
+.rover-terminal {
+  background: var(--rover-surface-code);
+  color: var(--rover-code-text);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-family: var(--font-family-code);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-x: auto;
+  border: 1px solid light-dark(rgba(23, 25, 28, 0.12), rgba(255, 255, 255, 0.08));
+}
+
+.rover-terminal pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Keyboard shortcut badge (e.g. Ctrl K / ⌘K) */
+.rover-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  font-family: var(--font-family-code);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: 5px;
+  user-select: none;
+}
+
+/* Eyebrow pill / technical label */
+.rover-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-family-code);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+/* Auth shell subtle framing */
+.rover-auth-shell {
+  min-height: 100dvh;
+  background-color: var(--color-background-body);
+}
+
+.rover-auth-card {
+  background: var(--color-background-surface);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: 12px;
+  box-shadow: var(--shadow-med);
+}
+
+/* Stat / summary cards with subtle interactive border */
+.rover-stat-card {
+  transition: border-color var(--duration-fast, 150ms) ease;
+}
+
+.rover-stat-card:hover {
+  border-color: var(--color-border-emphasized);
+}
+
+/* Pipeline step pill */
+.rover-step-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-background-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.rover-step-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.rover-step-btn:hover {
+  color: var(--color-text-primary);
+}
+
+.rover-step-btn[aria-selected='true'] {
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-emphasized);
+  box-shadow: var(--shadow-low);
+  font-weight: 600;
+}
+
+.rover-step-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 520px) {
+  .rover-step-btn {
+    padding: 6px 4px;
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

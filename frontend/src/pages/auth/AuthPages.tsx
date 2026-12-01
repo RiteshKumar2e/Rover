@@ -3,9 +3,9 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Controller, useForm, type Control, type FieldValues, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { HStack } from '@astryxdesign/core/HStack'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
 import { Center } from '@astryxdesign/core/Center'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Link } from '@astryxdesign/core/Link'
@@ -33,30 +33,40 @@ function AuthCard({ title, subtitle, children, footer }: {
   title: string; subtitle?: string; children: ReactNode; footer?: ReactNode
 }) {
   return (
-    <VStack>
-    <ConsentBanner />
-    <Center minHeight="100dvh" padding={4}>
-      <VStack gap={6} width="100%" maxWidth={400}>
-        <Link href="/" label="Rover home"><RoverLogo /></Link>
-        <Card padding={6}>
-          <VStack gap={5}>
-            <VStack gap={1}>
-              <Heading level={1} type="display-3">{title}</Heading>
-              {subtitle ? <Text color="secondary">{subtitle}</Text> : null}
+    <div className="rover-auth-shell rover-canvas-grid">
+      <ConsentBanner />
+      <Center minHeight="100dvh" padding={4}>
+        <VStack gap={6} width="100%" maxWidth={420}>
+          <HStack hAlign="center">
+            <Link href="/" label="Rover home"><RoverLogo /></Link>
+          </HStack>
+          <div className="rover-auth-card">
+            <VStack gap={5} padding={6}>
+              <VStack gap={1.5}>
+                <Heading level={1} type="display-3">{title}</Heading>
+                {subtitle ? <Text color="secondary">{subtitle}</Text> : null}
+              </VStack>
+              {children}
             </VStack>
-            {children}
+          </div>
+          <VStack gap={2} hAlign="center">
+            {footer}
+            <HStack gap={4} wrap="wrap" hAlign="center">
+              <Link href="/docs" color="secondary">Docs</Link>
+              <Link href="/status" color="secondary">Status</Link>
+              <Link href="/legal/terms" color="secondary">Terms</Link>
+              <Link href="/legal/privacy" color="secondary">Privacy</Link>
+            </HStack>
           </VStack>
-        </Card>
-        {footer}
-      </VStack>
-    </Center>
-    </VStack>
+        </VStack>
+      </Center>
+    </div>
   )
 }
 
-function Field<T extends FieldValues>({ control, name, label, type = 'text', autoComplete, showRules = false }: {
+function Field<T extends FieldValues>({ control, name, label, type = 'text', autoComplete, placeholder, showRules = false }: {
   control: Control<T>; name: Path<T>; label: string; type?: 'text' | 'email' | 'password'; autoComplete?: string
-  showRules?: boolean
+  placeholder?: string; showRules?: boolean
 }) {
   return (
     <Controller
@@ -69,6 +79,7 @@ function Field<T extends FieldValues>({ control, name, label, type = 'text', aut
             value={(field.value as string | undefined) ?? ''}
             onChange={field.onChange}
             htmlName={name}
+            placeholder={placeholder}
             autoComplete={autoComplete === 'new-password' ? 'new-password' : 'current-password'}
             status={fieldState.error ? { type: 'error', message: fieldState.error.message } : undefined}
           />
@@ -81,6 +92,7 @@ function Field<T extends FieldValues>({ control, name, label, type = 'text', aut
           value={(field.value as string | undefined) ?? ''}
           onChange={field.onChange}
           htmlName={name}
+          placeholder={placeholder}
           autoComplete={autoComplete}
           width="100%"
           status={fieldState.error ? { type: 'error', message: fieldState.error.message } : undefined}
@@ -149,10 +161,12 @@ export function LoginPage() {
         {params.get('reset') ? <Banner status="success" title="Password updated. Sign in with your new password." /> : null}
         {notice ? <Banner status="info" title={notice} /> : null}
         {error ? <Banner status="error" title={error} /> : null}
-        <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" />
-        <Field control={form.control} name="password" label="Password" type="password" autoComplete="current-password" />
+        <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
+        <Field control={form.control} name="password" label="Password" type="password" autoComplete="current-password" placeholder="Enter your password" />
         <Button type="submit" label="Sign in" variant="primary" isLoading={form.formState.isSubmitting} width="100%" />
-        <Link href="/forgot-password">Forgot your password?</Link>
+        <HStack hAlign="end">
+          <Link href="/forgot-password">Forgot your password?</Link>
+        </HStack>
       </Form>
     </AuthCard>
   )
@@ -184,9 +198,9 @@ export function RegisterPage() {
       <OAuthButtons next="/dashboard" />
       <Form onSubmit={submit}>
         {error ? <Banner status="error" title={error} /> : null}
-        <Field control={form.control} name="name" label="Name" autoComplete="name" />
-        <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" />
-        <Field control={form.control} name="password" label="Password" type="password" autoComplete="new-password" showRules />
+        <Field control={form.control} name="name" label="Name" autoComplete="name" placeholder="Ada Lovelace" />
+        <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
+        <Field control={form.control} name="password" label="Password" type="password" autoComplete="new-password" placeholder="Create a strong password" showRules />
         {spam.fields}
         <Text type="supporting">By creating an account you agree to the <Link href="/legal/terms">Terms</Link> and <Link href="/legal/privacy">Privacy Policy</Link>.</Text>
         <Button type="submit" label="Create account" variant="primary" isLoading={form.formState.isSubmitting} width="100%"
@@ -258,7 +272,7 @@ export function ForgotPasswordPage() {
       ) : (
         <Form onSubmit={submit}>
           {error ? <Banner status="error" title={error} /> : null}
-          <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" />
+          <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
           {spam.fields}
           <Button type="submit" label="Send reset link" variant="primary" isLoading={form.formState.isSubmitting} width="100%"
             isDisabled={!spam.ready} />
@@ -289,8 +303,8 @@ export function ResetPasswordPage() {
       {!token ? <Banner status="error" title="This reset link is incomplete." /> : (
         <Form onSubmit={submit}>
           {error ? <Banner status="error" title={error} /> : null}
-          <Field control={form.control} name="password" label="New password" type="password" autoComplete="new-password" showRules />
-          <Field control={form.control} name="confirm" label="Confirm password" type="password" autoComplete="new-password" />
+          <Field control={form.control} name="password" label="New password" type="password" autoComplete="new-password" placeholder="Create a new password" showRules />
+          <Field control={form.control} name="confirm" label="Confirm password" type="password" autoComplete="new-password" placeholder="Re-enter your new password" />
           <Button type="submit" label="Update password" variant="primary" isLoading={form.formState.isSubmitting} width="100%" />
         </Form>
       )}

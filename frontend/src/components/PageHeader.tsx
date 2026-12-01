@@ -28,9 +28,9 @@ export function PageHeader({ title, description, actions, meta, breadcrumbs }: {
           ))}
         </Breadcrumbs>
       ) : null}
-      <HStack gap={4} hAlign="between" vAlign="start" wrap="wrap">
+      <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
         <VStack gap={1}>
-          <Heading level={1} maxLines={1}>{title}</Heading>
+          <Heading level={1} type="display-3" maxLines={1}>{title}</Heading>
           {description ? <Text color="secondary">{description}</Text> : null}
           {meta}
         </VStack>

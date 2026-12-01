@@ -81,21 +81,31 @@ export function PasswordInput({ label, value, onChange, autoComplete = 'current-
 
 /** Live checklist of the password policy; each rule reads as met / not met to screen readers. */
 export function PasswordRequirements({ value }: { value: string }) {
+  const metCount = PASSWORD_RULES.filter((r) => r.test(value)).length
   return (
-    <VStack gap={0.5}>
-      <Text type="supporting">Password must have:</Text>
-      {PASSWORD_RULES.map((rule) => {
-        const ok = rule.test(value)
-        return (
-          <HStack key={rule.id} gap={1} vAlign="center">
-            <Icon icon={ok ? Check : Circle} size="xsm" color={ok ? 'success' : 'secondary'} />
-            <Text type="supporting" color={ok ? 'primary' : 'secondary'}>
-              {rule.label}
-            </Text>
-            <VisuallyHidden>{ok ? '(met)' : '(not met)'}</VisuallyHidden>
-          </HStack>
-        )
-      })}
+    <VStack gap={1.5} padding={3} style={{
+      background: 'var(--color-background-muted)',
+      border: '1px solid var(--color-border)',
+      borderRadius: '8px',
+    }}>
+      <HStack hAlign="between" vAlign="center">
+        <Text type="supporting" weight="medium">Password requirements</Text>
+        <Text type="supporting" hasTabularNumbers>{metCount}/{PASSWORD_RULES.length}</Text>
+      </HStack>
+      <VStack gap={1}>
+        {PASSWORD_RULES.map((rule) => {
+          const ok = rule.test(value)
+          return (
+            <HStack key={rule.id} gap={1.5} vAlign="center">
+              <Icon icon={ok ? Check : Circle} size="xsm" color={ok ? 'success' : 'secondary'} />
+              <Text type="supporting" color={ok ? 'primary' : 'secondary'}>
+                {rule.label}
+              </Text>
+              <VisuallyHidden>{ok ? '(met)' : '(not met)'}</VisuallyHidden>
+            </HStack>
+          )
+        })}
+      </VStack>
     </VStack>
   )
 }

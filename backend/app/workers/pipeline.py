@@ -474,7 +474,8 @@ def _finish_notify(deployment_id: str, outcome: str) -> None:
 # No domain is needed: each live service gets its own temporary https://<random>.trycloudflare.com
 # URL. The tunnel container joins only that service's network and forwards to the gateway with the
 # service's Host header, so routing still goes through Traefik. URLs change when a tunnel restarts.
-TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+# Tunnel hostnames are hyphenated words; this never matches api.trycloudflare.com from error messages.
+TUNNEL_URL_RE = re.compile(r"https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com")
 
 
 def tunnel_name(slug: str) -> str:

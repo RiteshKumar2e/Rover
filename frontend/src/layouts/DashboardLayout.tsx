@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, LayoutDashboard, MapPin, Monitor, Moon, Plug, Rocket, Server, Settings,
+  Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, LayoutDashboard, MapPin, Monitor, Moon, Plug, Plus, Rocket, Server, Settings,
   Sun, UserRound,
 } from 'lucide-react'
 import { AppShell } from '@astryxdesign/core/AppShell'
@@ -95,6 +95,21 @@ function SearchBox({ fullWidth = false }: { fullWidth?: boolean }) {
   const navigate = useNavigate()
   const [q, setQ] = useState('')
   const term = useDebounced(q.trim())
+
+  useEffect(() => {
+    if (fullWidth) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        const input = anchor.current?.querySelector('input')
+        input?.focus()
+        input?.select()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [fullWidth])
+
   const results = useQuery({
     queryKey: ['search', orgId, term],
     queryFn: () => get<{ services: { id: string; name: string; status: string }[];
@@ -111,9 +126,17 @@ function SearchBox({ fullWidth = false }: { fullWidth?: boolean }) {
   // Sibling mode: the anchor is a text input, not a button, so the popover is positioned
   // against it via anchorRef instead of wrapping it.
   return (
-    <VStack ref={anchor} width={fullWidth ? '100%' : 260}>
-      <TextInput label="Search" isLabelHidden placeholder="Search services, deploys…" value={q} onChange={setQ}
-        startIcon="search" size="sm" width="100%" />
+    <VStack ref={anchor} width={fullWidth ? '100%' : 280}>
+      <TextInput
+        label="Search"
+        isLabelHidden
+        placeholder={fullWidth ? 'Search services, deploys…' : 'Search services, deploys… (Ctrl+K)'}
+        value={q}
+        onChange={setQ}
+        startIcon="search"
+        size="sm"
+        width="100%"
+      />
     <Popover
       anchorRef={anchor as React.RefObject<HTMLElement>}
       isOpen={term.length > 0}
@@ -262,8 +285,12 @@ function DashboardTopNav() {
         </HStack>
       }
       endContent={
-        <HStack gap={1} vAlign="center">
+        <HStack gap={1.5} vAlign="center">
           {narrow ? null : <SearchBox />}
+          {narrow ? null : (
+            <Button label="New service" variant="primary" size="sm" icon={<Icon icon={Plus} size="sm" />}
+              href="/dashboard/services/new" />
+          )}
           <Notifications />
           {narrow ? null : (
             <IconButton label="Documentation" variant="ghost" icon={<Icon icon={BookOpen} />} href="/docs"
