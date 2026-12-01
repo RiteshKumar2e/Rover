@@ -168,8 +168,15 @@ export function LoginPage() {
   const [notice] = useState(takeSessionNotice)
   // Signed in but the email isn't verified yet: finish with the emailed code before continuing.
   const [verifyFor, setVerifyFor] = useState<string | null>(null)
+  // "Continue with Google" came back: the provider said yes, now the emailed code finishes sign-in.
+  const signinCode = params.get('signin') === 'code'
+  const pending = useQuery({
+    queryKey: ['signin-code'], enabled: signinCode && !me, retry: false, staleTime: Infinity,
+    queryFn: () => get<{ email: string; provider: string }>('/api/auth/signin-code'),
+  })
+  const [after, setAfter] = useState<string | null>(null)
   const form = useForm<LoginValues>({ resolver: zodResolver(loginSchema), defaultValues: { email: '', password: '' } })
-  if (me && !verifyFor) return <Navigate to={safeNext(params.get('next'))} replace />
+  if (me && !verifyFor) return <Navigate to={after ?? safeNext(params.get('next'))} replace />
   const submit = form.handleSubmit(async (values) => {
     setError(null)
     try {
@@ -191,6 +198,9 @@ export function LoginPage() {
         ) : null}
         {params.get('reset') ? <Banner status="success" title="Password updated. Sign in with your new password." /> : null}
         {notice ? <Banner status="info" title={notice} /> : null}
+        {signinCode && pending.isError ? (
+          <Banner status="warning" title={pending.error instanceof ApiError ? pending.error.message : 'This sign-in expired. Start again.'} />
+        ) : null}
         {error ? <Banner status="error" title={error} /> : null}
         <Field control={form.control} name="email" label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
         <Field control={form.control} name="password" label="Password" type="password" autoComplete="current-password" placeholder="Enter your password" />
@@ -199,6 +209,14 @@ export function LoginPage() {
           <Link href="/forgot-password">Forgot your password?</Link>
         </HStack>
       </Form>
+      {signinCode && pending.data && !me ? (
+        <OtpDialog isOpen mode="signin" email={pending.data.email} onVerified={(_me, next) => setAfter(next ?? '/dashboard')}
+          signOutLabel="Cancel" onSignOut={async () => {
+            await post('/api/auth/signin-code/cancel').catch(() => undefined)
+            qc.removeQueries({ queryKey: ['signin-code'] })
+            navigate('/login', { replace: true })
+          }} />
+      ) : null}
       {verifyFor ? (
         <OtpDialog isOpen email={verifyFor} sendOnOpen onVerified={() => navigate(safeNext(params.get('next')))}
           onSignOut={async () => { await logout(); setVerifyFor(null) }} />

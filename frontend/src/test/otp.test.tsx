@@ -55,3 +55,44 @@ describe('email verification code', () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/auth/resend-verification'))).toBe(true))
   })
 })
+
+describe('Continue with Google: emailed sign-in code', () => {
+  it('asks for the code after Google and signs in only once it is right', async () => {
+    let signedIn = false
+    const calls = mockApi({
+      'GET /api/auth/session': () => ({ body: signedIn ? { authenticated: true, me: ME } : { authenticated: false, me: null } }),
+      'GET /api/auth/providers': { body: { turnstile: false, oauth: { github: true, google: true } } },
+      'GET /api/auth/signin-code': { body: { email: 'ada@example.com', provider: 'google' } },
+      'POST /api/auth/signin-code/verify': (_url, init) => {
+        if (JSON.parse(String(init?.body)).code !== '654321') {
+          return { status: 400, body: { detail: "That code isn't right. Check the latest email and try again." } }
+        }
+        signedIn = true
+        return { body: { me: ME, next: '/dashboard/services' } }
+      },
+      'GET /api/auth/me': () => (signedIn ? { body: ME } : { status: 401, body: { detail: 'Not signed in' } }),
+    })
+    const { router } = renderRoute('/login?signin=code')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Enter your sign-in code' })).toBeInTheDocument()
+    expect(within(dialog).getByText('ada@example.com')).toBeInTheDocument()
+    const input = within(dialog).getByLabelText('Verification code')
+    await userEvent.type(input, '111111')
+    expect(await within(dialog).findByText(/isn't right/)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/login')
+    await userEvent.type(input, '654321')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard/services'))
+    expect(calls.filter((c) => c.url.endsWith('/api/auth/signin-code/verify')).length).toBe(2)
+  })
+
+  it('explains when the pending Google sign-in has expired', async () => {
+    mockApi({
+      'GET /api/auth/session': { body: { authenticated: false, me: null } },
+      'GET /api/auth/providers': { body: { turnstile: false, oauth: { github: true, google: true } } },
+      'GET /api/auth/signin-code': { status: 401, body: { detail: 'This sign-in expired. Start again with Continue with Google.' } },
+    })
+    renderRoute('/login?signin=code')
+    expect(await screen.findByText(/This sign-in expired/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
