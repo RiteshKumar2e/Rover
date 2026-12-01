@@ -24,7 +24,7 @@ import type { Me } from '../../types/api'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { ConsentBanner } from '../../features/consent'
-import { TURNSTILE_SITE_KEY, Turnstile } from '../../features/auth/Turnstile'
+import { TURNSTILE_SITE_KEY, Turnstile, type TurnstileAction } from '../../features/auth/Turnstile'
 import { OAUTH_ERRORS, OAuthButtons } from '../../features/auth/OAuthButtons'
 
 function AuthCard({ title, subtitle, children, footer }: {
@@ -112,8 +112,9 @@ function Field<T extends FieldValues>({ control, name, label, type = 'text', aut
  * The backend is the authority (`turnstile` in /api/auth/providers); the button never goes silently
  * dead. `blocker()` returns the message to show when a submit can't go out yet.
  */
-function useAntiSpam() {
+function useAntiSpam(action: TurnstileAction) {
   const [website, setWebsite] = useState('')
+  const [resetKey, setResetKey] = useState(0)
   const [captcha, setCaptcha] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const providers = useQuery({
@@ -133,7 +134,7 @@ function useAntiSpam() {
             onChange={(e) => setWebsite(e.target.value)} />
         </label>
       </VisuallyHidden>
-      <Turnstile onToken={onToken} onError={onError} enabled={required} />
+      <Turnstile onToken={onToken} onError={onError} action={action} resetKey={resetKey} enabled={required} />
       {required && failed ? (
         <Banner status="error" title="The human check couldn’t load"
           description="Reload the page and try again. If it keeps failing, the Turnstile site key may not allow this domain." />
@@ -143,7 +144,9 @@ function useAntiSpam() {
   const blocker = () => (required && !captcha
     ? failed ? 'The human check couldn’t load. Reload the page and try again.' : 'Complete the human check above, then try again.'
     : null)
-  return { payload: { website, captcha_token: captcha }, blocker, fields }
+  // Each token is single-use: after any submit that used it, get a fresh one for the next try.
+  const reset = useCallback(() => { if (required) setResetKey((k) => k + 1) }, [required])
+  return { payload: { website, captcha_token: captcha }, blocker, fields, reset }
 }
 
 function errorText(e: unknown): string {
@@ -202,7 +205,7 @@ export function RegisterPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
-  const spam = useAntiSpam()
+  const spam = useAntiSpam('signup')
   const form = useForm<RegisterValues>({ resolver: zodResolver(registerSchema),
     defaultValues: { name: '', email: '', password: '' } })
   if (me) return <Navigate to="/dashboard" replace />
@@ -216,6 +219,7 @@ export function RegisterPage() {
       navigate('/dashboard')
     } catch (e) {
       setError(errorText(e))
+      spam.reset()
     }
   })
   return (
@@ -277,7 +281,7 @@ export function ForgotPasswordPage() {
   usePageMeta('Reset password')
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const spam = useAntiSpam()
+  const spam = useAntiSpam('password_reset')
   const form = useForm<{ email: string }>({ resolver: zodResolver(emailSchema), defaultValues: { email: '' } })
   const submit = form.handleSubmit(async (values) => {
     setError(null)
@@ -288,6 +292,7 @@ export function ForgotPasswordPage() {
       setSent(true)
     } catch (e) {
       setError(errorText(e))
+      spam.reset()
     }
   })
   return (

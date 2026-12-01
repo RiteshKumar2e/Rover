@@ -41,8 +41,12 @@ export function ContactPage() {
   const [params] = useSearchParams()
   const [form, setForm] = useState({ name: '', email: '', topic: params.get('topic') ?? 'support', message: '', website: '' })
   const [captcha, setCaptcha] = useState<string | null>(null)
+  const [captchaReset, setCaptchaReset] = useState(0)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const send = useMutation({ mutationFn: () => post('/api/contact', { ...form, captcha_token: captcha }) })
+  const send = useMutation({
+    mutationFn: () => post('/api/contact', { ...form, captcha_token: captcha }),
+    onError: () => setCaptchaReset((k) => k + 1), // the token was used; get a fresh one for the retry
+  })
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
   const submit = () => {
     const e: Record<string, string> = {}
@@ -71,7 +75,7 @@ export function ContactPage() {
             <Selector label="Topic" value={form.topic} options={TOPICS} onChange={(v) => set('topic')(v ?? 'other')} width="100%" />
             <TextArea label="Message" value={form.message} onChange={set('message')} rows={6} maxLength={5000} width="100%" isRequired status={status('message')} />
             <VisuallyHidden><label aria-hidden="true">Website<input type="text" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set('website')(e.target.value)} /></label></VisuallyHidden>
-            <Turnstile onToken={setCaptcha} />
+            <Turnstile onToken={setCaptcha} action="contact" resetKey={captchaReset} />
             <HStack><Button type="submit" label="Send message" variant="primary" isLoading={send.isPending} isDisabled={!!TURNSTILE_SITE_KEY && !captcha} /></HStack>
           </Form>
         </Card>
