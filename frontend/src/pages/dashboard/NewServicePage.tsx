@@ -1,20 +1,18 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2 } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Code } from '@astryxdesign/core/Code'
 import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
-import { Icon } from '@astryxdesign/core/Icon'
-import { IconButton } from '@astryxdesign/core/IconButton'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { Grid } from '@astryxdesign/core/Grid'
+import { SelectableCard } from '@astryxdesign/core/SelectableCard'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
-import { Switch } from '@astryxdesign/core/Switch'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -22,9 +20,9 @@ import { VStack } from '@astryxdesign/core/VStack'
 import { useOrgId, useSession } from '../../app/session'
 import { PageHeader } from '../../components/PageHeader'
 import { RegionSelector, regionLabel, useRegions } from '../../features/regions'
-import { PasswordInput } from '../../components/PasswordInput'
 import { DeploymentProgress } from '../../features/service/DeploymentProgress'
 import { ENV_KEY } from '../../features/service/EnvTab'
+import { EnvEditor, type EnvRow } from '../../features/service/EnvEditor'
 import { ApiError, get, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
 import type { Deployment, GitHubInstallation, GitHubStatus, OverridableField, Plan, Project, Runtime, Service } from '../../types/api'
@@ -33,7 +31,6 @@ import { RUNTIMES, rootOptions, runtimeLabel, suggestedValue, useInspection } fr
 import { usePageMeta } from '../../hooks/usePageMeta'
 
 interface Inspect { clone_url: string; repo_full_name: string; default_branch: string | null; branches: { name: string; sha: string }[] }
-interface EnvRow { key: string; value: string; is_secret: boolean }
 interface Config {
   name: string; runtime: Runtime; region: string; root_directory: string; build_command: string; start_command: string
   publish_directory: string; dockerfile_path: string; port: string; health_check_path: string; instance_type: string
@@ -188,6 +185,8 @@ export function NewServicePage() {
     build_command: '', start_command: '', publish_directory: '', dockerfile_path: 'Dockerfile', port: '10000',
     health_check_path: '/', instance_type: 'free' })
   const [env, setEnv] = useState<EnvRow[]>([{ key: '', value: '', is_secret: true }])
+  const [serviceType, setServiceType] = useState<'web_service' | 'static_site'>(
+    params.get('type') === 'static_site' ? 'static_site' : 'web_service')
   const [created, setCreated] = useState<{ service: Service; deployment: Deployment } | null>(null)
   // Fields the user edited by hand. Suggestions never overwrite these; the user can take a suggestion explicitly.
   const [touched, setTouched] = useState<OverridableField[]>([])
@@ -212,20 +211,23 @@ export function NewServicePage() {
   const repoParams = { installationId: isGitHub ? source.installationId : '', repo: source.repo, branch: source.branch, commit: source.commit }
   const base = useInspection({ ...repoParams, root: '', runtime: null })
   const root = touched.includes('root_directory') ? raw.root_directory : (base.data?.recommended_root ?? raw.root_directory)
-  const inspection = useInspection({ ...repoParams, root, runtime: touched.includes('runtime') ? raw.runtime : null })
+  const isStatic = serviceType === 'static_site'
+  const inspection = useInspection({ ...repoParams, root,
+    runtime: isStatic ? 'static' : touched.includes('runtime') ? raw.runtime : null })
   const insp = inspection.data
   const detection = insp?.selected?.detection ?? null
   const config = useMemo<Config>(() => {
     const c = { ...raw, root_directory: root }
+    if (isStatic) c.runtime = 'static'
     if (!detection?.supported) return c
-    if (!touched.includes('runtime')) c.runtime = detection.runtime as Runtime
+    if (!isStatic && !touched.includes('runtime')) c.runtime = detection.runtime as Runtime
     if (detection.runtime !== c.runtime) return c
     for (const f of ['build_command', 'start_command', 'publish_directory'] as const) {
       if (!touched.includes(f)) c[f] = detection[f] ?? ''
     }
     if (!touched.includes('port') && (detection.runtime === 'docker' || detection.runtime === 'static')) c.port = String(detection.port)
     return c
-  }, [raw, root, detection, touched])
+  }, [raw, root, detection, touched, isStatic])
 
   const regions = useRegions()
   const region = config.region || regions.data?.default_region || ''
@@ -248,7 +250,7 @@ export function NewServicePage() {
   const create = useMutation({
     mutationFn: () => post<Service & { deployment: Deployment }>('/api/services', {
       project_id: effectiveProject, name: config.name.trim(), runtime: config.runtime, region,
-      kind: config.runtime === 'static' ? 'static_site' : 'web_service', instance_type: config.instance_type,
+      kind: serviceType, instance_type: config.instance_type,
       root_directory: config.root_directory, build_command: config.build_command, start_command: config.start_command,
       publish_directory: config.publish_directory, dockerfile_path: config.dockerfile_path || 'Dockerfile',
       port: Number(config.port), health_check_path: config.health_check_path,
@@ -276,7 +278,8 @@ export function NewServicePage() {
 
   return (
     <VStack gap={6} maxWidth={880}>
-      <PageHeader title="New web service" description="Deploy from a Git repository." />
+      <PageHeader title="New service" description="Deploy from a Git repository. Rover inspects the code and suggests the build settings."
+        breadcrumbs={[{ label: 'Services', href: '/dashboard/services' }, { label: 'New service' }]} />
       <Stepper activeStep={step} label="Create service" onStepClick={created ? undefined : (i) => i < step && setStep(i)}>
         <Step step={0} label="Source" />
         <Step step={1} label="Configure" />
@@ -291,7 +294,27 @@ export function NewServicePage() {
       {step === 0 ? (
         <Card>
           <VStack gap={5}>
-            <Heading level={2}>Select a source</Heading>
+            <VStack gap={3}>
+              <Heading level={2}>Service type</Heading>
+              <Grid columns={{ minWidth: 240, max: 2 }} gap={3}>
+                <SelectableCard label="Web service" isSelected={serviceType === 'web_service'}
+                  onChange={() => setServiceType('web_service')}>
+                  <VStack gap={1}>
+                    <Text weight="semibold">Web service</Text>
+                    <Text type="supporting">A server that listens on $PORT: APIs, server-rendered apps. Node.js, Python, Go, Rust, Java or Docker.</Text>
+                  </VStack>
+                </SelectableCard>
+                <SelectableCard label="Static site" isSelected={serviceType === 'static_site'}
+                  onChange={() => setServiceType('static_site')}>
+                  <VStack gap={1}>
+                    <Text weight="semibold">Static site</Text>
+                    <Text type="supporting">Build output (HTML, CSS, JS) served by Rover with SPA routing. Vite, React, Angular, Astro…</Text>
+                  </VStack>
+                </SelectableCard>
+              </Grid>
+              <Text type="supporting">Background workers, cron jobs and private services are not available yet.</Text>
+            </VStack>
+            <Heading level={2}>Source</Heading>
             <SourceStep value={source} onChange={setSource} />
             <HStack hAlign="end"><Button label="Continue" variant="primary" isDisabled={!sourceReady(source)} onClick={goConfigure} /></HStack>
           </VStack>
@@ -339,8 +362,13 @@ export function NewServicePage() {
                 status={errors.root_directory ? { type: 'error', message: errors.root_directory } : undefined} />
             )}
             <DetectionSummary detection={detection} error={insp?.selected?.error} />
-            <Selector label="Runtime" value={config.runtime} width="100%" options={RUNTIMES}
-              onChange={(v) => edit('runtime', { runtime: (v ?? 'auto') as Runtime, port: v === 'static' ? '8080' : config.port })} />
+            {!isStatic && detection?.runtime === 'static' && !touched.includes('runtime') ? (
+              <Banner status="info" title="This folder looks like a static site"
+                description="It has a front-end build and no server. Static sites are served by Rover without a running process."
+                endContent={<Button label="Switch to Static site" size="sm" onClick={() => setServiceType('static_site')} />} />
+            ) : null}
+            {isStatic ? null : <Selector label="Runtime" value={config.runtime} width="100%" options={RUNTIMES.filter((r) => r.value !== 'static')}
+              onChange={(v) => edit('runtime', { runtime: (v ?? 'auto') as Runtime, port: v === 'static' ? '8080' : config.port })} />}
             <FieldHint value={config.runtime} suggestion={suggestion('runtime')} isOverride={touched.includes('runtime')}
               onUseSuggestion={() => applySuggestion('runtime')} />
             {config.runtime !== 'docker' ? (
@@ -373,6 +401,9 @@ export function NewServicePage() {
             ) : null}
             <HStack gap={3} wrap="wrap">
               <TextInput label="Port" value={config.port} width={160} inputMode="numeric" isReadOnly={config.runtime === 'static'}
+                description={config.runtime === 'static'
+                  ? 'Fixed: Rover serves your build output on 8080. Dev-server ports like Vite 5173 are not used.'
+                  : 'Rover sets $PORT to this; your server must listen on it (not a dev-server port).'}
                 onChange={(v) => edit('port', { port: v })} status={errors.port ? { type: 'error', message: errors.port } : undefined} />
               <TextInput label="Health check path" value={config.health_check_path} width={240}
                 onChange={(v) => set({ health_check_path: v })}
@@ -387,26 +418,8 @@ export function NewServicePage() {
               })}
               onChange={(v) => set({ instance_type: v ?? 'free' })} />
             <VStack gap={2}>
-              <Text weight="semibold">Environment variables</Text>
-              {env.map((row, i) => (
-                <HStack key={i} gap={2} vAlign="end" wrap="wrap">
-                  <TextInput label="Key" isLabelHidden={i > 0} value={row.key} width={220} placeholder="KEY"
-                    onChange={(v) => setEnv(env.map((r, j) => (j === i ? { ...r, key: v.trim() } : r)))}
-                    status={errors[`env.${i}`] ? { type: 'error', message: errors[`env.${i}`] } : undefined} />
-                  {row.is_secret ? (
-                    <PasswordInput label="Value" isLabelHidden={i > 0} value={row.value} width={260} autoComplete="off"
-                      noun="value" onChange={(v) => setEnv(env.map((r, j) => (j === i ? { ...r, value: v } : r)))} />
-                  ) : (
-                    <TextInput label="Value" isLabelHidden={i > 0} value={row.value} width={260} autoComplete="off"
-                      onChange={(v) => setEnv(env.map((r, j) => (j === i ? { ...r, value: v } : r)))} />
-                  )}
-                  <Switch label="Secret" value={row.is_secret} onChange={(v) => setEnv(env.map((r, j) => (j === i ? { ...r, is_secret: v } : r)))} />
-                  <IconButton label="Remove variable" variant="ghost" icon={<Icon icon={Trash2} />}
-                    onClick={() => setEnv(env.length > 1 ? env.filter((_, j) => j !== i) : [{ key: '', value: '', is_secret: true }])} />
-                </HStack>
-              ))}
-              <HStack><Button label="Add variable" size="sm" variant="ghost" icon={<Icon icon={Plus} />}
-                onClick={() => setEnv([...env, { key: '', value: '', is_secret: true }])} /></HStack>
+              <Heading level={3}>Environment variables</Heading>
+              <EnvEditor rows={env} onChange={setEnv} errors={errors} />
             </VStack>
             <HStack gap={2} hAlign="end">
               <Button label="Back" onClick={() => setStep(0)} />

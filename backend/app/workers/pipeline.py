@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -44,6 +46,34 @@ RUNNER: Runner = SubprocessRunner()
 
 class DeployCancelled(Exception):
     pass
+
+
+# Image builds are the heavy part (CPU, RAM, disk); limit how many run at once on this host.
+_BUILD_SLOTS = threading.BoundedSemaphore(get_settings().max_concurrent_builds)
+
+
+def host_status() -> dict:
+    """Facts about this worker host, read from the Docker daemon. Reported in the worker heartbeat."""
+    out: dict = {"docker": False, "docker_version": None, "memory_total_bytes": None, "cpus": None,
+                 "containers_running": None, "service_containers": None, "tunnel_containers": None,
+                 "build_slots": get_settings().max_concurrent_builds,
+                 "builds_running": get_settings().max_concurrent_builds - _BUILD_SLOTS._value,  # noqa: SLF001
+                 "error": None}
+    try:
+        info = RUNNER.run(["docker", "info", "--format", "{{.ServerVersion}}|{{.MemTotal}}|{{.NCPU}}|{{.ContainersRunning}}"],
+                          capture=True, timeout=10)
+        if info.returncode != 0:
+            out["error"] = (info.output or "docker info failed").strip()[:300]
+            return out
+        version, mem, cpus, running = (info.output.strip().split("|") + ["", "", "", ""])[:4]
+        out.update(docker=True, docker_version=version, memory_total_bytes=int(mem or 0) or None,
+                   cpus=int(cpus or 0) or None, containers_running=int(running or 0))
+        names = RUNNER.run(["docker", "ps", "--format", "{{.Names}}"], capture=True, timeout=10).output.split()
+        out["service_containers"] = sum(n.startswith("rover-svc-") for n in names)
+        out["tunnel_containers"] = sum(n.startswith("rover-tunnel-") for n in names)
+    except Exception as exc:  # docker CLI missing or daemon down: report, never crash the worker
+        out["error"] = str(exc)[:300]
+    return out
 
 
 def network_name(slug: str) -> str:
@@ -302,9 +332,17 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             remaining = s.build_timeout_seconds
             if build_line and build_line.limit not in (-1, None) and build_line.used is not None:
                 remaining = max(60, min(remaining, int((build_line.limit - build_line.used) * 60)))
-            build_started = time.monotonic()
-            eng.build_image(context, dockerfile, image_ref, on_line=build_log, build_env_file=env_file,
-                            timeout=remaining, should_cancel=should_cancel)
+            if not _BUILD_SLOTS.acquire(blocking=False):
+                build_log(f"Waiting for a free build slot (MAX_CONCURRENT_BUILDS={s.max_concurrent_builds})")
+                while not _BUILD_SLOTS.acquire(timeout=5):
+                    if should_cancel():
+                        raise DeployCancelled()
+            try:
+                build_started = time.monotonic()
+                eng.build_image(context, dockerfile, image_ref, on_line=build_log, build_env_file=env_file,
+                                timeout=remaining, should_cancel=should_cancel)
+            finally:
+                _BUILD_SLOTS.release()
             build_log.flush()
             with SessionLocal() as db:
                 record_usage(db, org_id, "build_seconds", int(time.monotonic() - build_started),
@@ -371,6 +409,9 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         if old_container and old_container != new_container:
             eng.remove_container(old_container)
             deploy_log(f"Retired previous container {old_container}")
+        url = ensure_tunnel(slug, svc_id, deploy_log)
+        if url:
+            deploy_log(f"Public URL (temporary Cloudflare Quick Tunnel; changes if the tunnel restarts): {url}")
         deploy_log("Your service is live")
         _set_job(job_id, status="succeeded", finished_at=utcnow())
         _finish_notify(deployment_id, "live")
@@ -429,6 +470,88 @@ def _finish_notify(deployment_id: str, outcome: str) -> None:
                        {"live": "Deployed on Rover", "failed": "Deploy failed"}.get(outcome, "Deploy cancelled"))
 
 
+# ---- per-service public URLs via Cloudflare Quick Tunnels --------------------------------
+# No domain is needed: each live service gets its own temporary https://<random>.trycloudflare.com
+# URL. The tunnel container joins only that service's network and forwards to the gateway with the
+# service's Host header, so routing still goes through Traefik. URLs change when a tunnel restarts.
+TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+
+def tunnel_name(slug: str) -> str:
+    return f"rover-tunnel-{slug}"
+
+
+def _store_tunnel(service_id: str, url: str | None) -> None:
+    from app.security.crypto import new_token
+
+    with SessionLocal() as db:
+        svc = db.get(Service, service_id)
+        if svc is None:
+            return
+        rows = db.scalars(select(Domain).where(Domain.service_id == service_id, Domain.kind == "tunnel")).all()
+        host = url.removeprefix("https://") if url else None
+        for d in rows:
+            if d.hostname != host:
+                db.delete(d)
+        if host and not any(d.hostname == host for d in rows):
+            db.add(Domain(service_id=service_id, organization_id=svc.organization_id, hostname=host, kind="tunnel",
+                          verification_token=new_token(16), verified_at=utcnow(), certificate_status="issued"))
+        db.commit()
+
+
+def ensure_tunnel(slug: str, service_id: str, log=None) -> str | None:
+    """Start (or reuse) the service's Quick Tunnel and record its current URL. Returns the URL or None."""
+    s = get_settings()
+    say = log or (lambda *_a: None)
+    if not s.service_tunnels:
+        return None
+    if not s.traefik_container:
+        say("Public tunnel skipped: TRAEFIK_CONTAINER is not set", "warn")
+        return None
+    name = tunnel_name(slug)
+    state = RUNNER.run(["docker", "inspect", "-f", "{{.State.Running}}", name], capture=True, timeout=15)
+    if state.returncode != 0 or state.output.strip() != "true":
+        RUNNER.run(["docker", "rm", "-f", name], capture=True, timeout=30)
+        started = RUNNER.run([
+            "docker", "run", "-d", "--name", name, "--network", network_name(slug), "--restart", "unless-stopped",
+            "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--memory=96m", "--cpus=0.25",
+            "--pids-limit=64", "--label", f"rover.tunnel={slug}", s.cloudflared_image,
+            "tunnel", "--no-autoupdate", "--url", f"http://{s.traefik_container}:80",
+            "--http-host-header", f"{slug}.{s.deployment_base_domain}",
+        ], capture=True, timeout=300)
+        if started.returncode != 0:
+            say(f"Public tunnel could not start: {started.output.strip()[-300:]}", "warn")
+            return None
+    for _ in range(45):
+        found = TUNNEL_URL_RE.findall(RUNNER.run(["docker", "logs", name], capture=True, timeout=15).output or "")
+        if found:
+            url = found[-1]  # after a tunnel restart the newest URL is the valid one
+            _store_tunnel(service_id, url)
+            return url
+        time.sleep(1)
+    say("The public tunnel started but Cloudflare has not assigned a URL yet; it will appear on the service page.", "warn")
+    return None
+
+
+def remove_tunnel(slug: str, service_id: str) -> None:
+    RUNNER.run(["docker", "rm", "-f", tunnel_name(slug)], capture=True, timeout=30)
+    _store_tunnel(service_id, None)
+
+
+def refresh_tunnels() -> None:
+    """Re-read tunnel URLs for live services in this region (they change after a reboot or tunnel restart)."""
+    if not get_settings().service_tunnels:
+        return
+    with SessionLocal() as db:
+        live = [(svc.slug, svc.id) for svc in db.scalars(select(Service).where(
+            Service.status == "live", Service.deleted_at.is_(None), Service.region == get_settings().region))]
+    for slug, sid in live:
+        try:
+            ensure_tunnel(slug, sid)
+        except Exception:  # noqa: BLE001 - one broken tunnel must not stop the others
+            log.exception("tunnel refresh failed for %s", slug)
+
+
 # ---- lifecycle -------------------------------------------------------------------------
 def _current_container(db, svc: Service) -> str | None:
     dep = db.get(Deployment, svc.current_deployment_id) if svc.current_deployment_id else None
@@ -447,6 +570,7 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
         if kind == "stop_service" and name:
             eng.stop_container(name)
             write_route(svc.slug, [], None)
+            remove_tunnel(svc.slug, svc.id)
             svc.status = "stopped"
             sink("Service stopped")
         elif kind == "start_service" and name:
@@ -454,6 +578,8 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             if ok:
                 write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{_port(db, svc)}")
                 svc.status, svc.container_started_at = "live", utcnow()
+                db.commit()
+                ensure_tunnel(svc.slug, svc.id, sink)
             sink("Service started" if ok else "Service failed to start", None if ok else "error")
         elif kind == "restart_service" and name:
             ok = eng.restart_container(name)
@@ -464,6 +590,7 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             if name:
                 eng.remove_container(name)
             write_route(svc.slug.split("-deleted-")[0], [], None)
+            remove_tunnel(svc.slug.split("-deleted-")[0], svc.id)
             eng.remove_network(network_name(svc.slug.split("-deleted-")[0]), _attachments())
         db.commit()
         sink.flush()

@@ -28,7 +28,8 @@ const SERVICE: Record<ServiceStatus, [Variant, string]> = {
 
 export const IN_PROGRESS: DeployStatus[] = ['queued', 'preparing', 'building', 'deploying']
 
-function Pill({ variant, label, pulsing }: { variant: Variant; label: string; pulsing?: boolean }) {
+/** Status dot with visible text. Use this, not a bare StatusDot, wherever the state must be readable. */
+export function StatusLabel({ variant, label, pulsing }: { variant: Variant; label: string; pulsing?: boolean }) {
   return (
     <HStack gap={1} vAlign="center">
       <StatusDot variant={variant} label={label} isPulsing={pulsing} />
@@ -41,10 +42,10 @@ function Pill({ variant, label, pulsing }: { variant: Variant; label: string; pu
 
 export function DeployStatusLabel({ status }: { status: DeployStatus }) {
   const [variant, label] = DEPLOY[status] ?? ['neutral', status]
-  return <Pill variant={variant} label={label} pulsing={IN_PROGRESS.includes(status) && status !== 'queued'} />
+  return <StatusLabel variant={variant} label={label} pulsing={IN_PROGRESS.includes(status) && status !== 'queued'} />
 }
 
 export function ServiceStatusLabel({ status }: { status: ServiceStatus }) {
   const [variant, label] = SERVICE[status] ?? ['neutral', status]
-  return <Pill variant={variant} label={label} pulsing={status === 'deploying'} />
+  return <StatusLabel variant={variant} label={label} pulsing={status === 'deploying'} />
 }

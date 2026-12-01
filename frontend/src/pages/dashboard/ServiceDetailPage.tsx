@@ -4,17 +4,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { ExternalLink, Play, RotateCw, Rocket, Square } from 'lucide-react'
+import { Play, RotateCw, Rocket, Square } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
+import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Switch } from '@astryxdesign/core/Switch'
@@ -26,81 +28,155 @@ import { VStack } from '@astryxdesign/core/VStack'
 import { Form } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
 import { QueryState } from '../../components/QueryState'
-import { DeployStatusLabel, ServiceStatusLabel } from '../../components/Status'
+import { DeployStatusLabel, IN_PROGRESS, ServiceStatusLabel, StatusLabel } from '../../components/Status'
 import { LogViewer } from '../../features/logs/LogViewer'
 import { regionLabel, useRegions } from '../../features/regions'
 import { DeploymentsTable } from '../../features/service/DeploymentsTable'
 import { DomainsPanel } from '../../features/service/DomainsPanel'
+import { EventsTab } from '../../features/service/EventsTab'
 import { EnvTab } from '../../features/service/EnvTab'
 import { useDeploys, useService, useServiceAction } from '../../features/service/hooks'
 import { ApiError, del, get, patch, post } from '../../services/api'
-import { bytes, shortSha } from '../../services/format'
-import type { Metrics, OverridableField, Service } from '../../types/api'
+import { bytes, duration, shortSha } from '../../services/format'
+import type { Deployment, Metrics, OverridableField, Service } from '../../types/api'
 import { Code } from '@astryxdesign/core/Code'
 import { Table } from '@astryxdesign/core/Table'
 import { DetectionSummary } from '../../features/buildConfig'
 import { runtimeLabel, suggestedValue } from '../../features/buildConfigModel'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
-const TABS = ['overview', 'deployments', 'logs', 'environment', 'domains', 'metrics', 'settings'] as const
+const TABS = ['overview', 'events', 'deploys', 'logs', 'metrics', 'environment', 'domains', 'settings'] as const
 type TabKey = (typeof TABS)[number]
+const TAB_LABEL: Record<TabKey, string> = {
+  overview: 'Overview', events: 'Events', deploys: 'Deploys', logs: 'Logs', metrics: 'Metrics',
+  environment: 'Environment', domains: 'Domains', settings: 'Settings',
+}
 
-function OverviewTab({ svc, onLogs }: { svc: Service; onLogs: () => void }) {
-  const deploys = useDeploys(svc.id)
-  const latest = deploys.data?.[0]
-  const current = deploys.data?.find((d) => d.id === svc.current_deployment_id)
+function OverviewTab({ svc, deploys, onLogs, onTab }: {
+  svc: Service; deploys: Deployment[] | undefined; onLogs: (id?: string) => void; onTab: (t: TabKey) => void
+}) {
+  const latest = deploys?.[0]
+  const metrics = useQuery({ queryKey: ['metrics', svc.id], refetchInterval: 30_000, enabled: svc.kind === 'web_service',
+    queryFn: () => get<Metrics>(`/api/services/${svc.id}/metrics?hours=1`) })
+  const m = metrics.data?.latest
   return (
-    <VStack gap={4}>
+    <VStack gap={5}>
       {latest && latest.status === 'failed' ? (
         <Banner status="error" title="The latest deploy failed"
-          description={latest.error_message ?? undefined}
-          endContent={<Button label="View logs" size="sm" onClick={onLogs} />} />
+          description={latest.error_message ?? 'See the build log for details.'}
+          endContent={<Button label="View logs" size="sm" onClick={() => onLogs(latest.id)} />} />
       ) : null}
-      <Grid columns={{ minWidth: 320 }} gap={4}>
-        <Card>
-          <VStack gap={3}>
-            <Heading level={3}>Service</Heading>
-            <MetadataList label={{ position: 'start', width: 140 }}>
-              <MetadataListItem label="Status"><ServiceStatusLabel status={svc.status} /></MetadataListItem>
+      <Grid columns={{ minWidth: 340, max: 2 }} gap={5}>
+        <VStack gap={3}>
+          <HStack hAlign="between" vAlign="center">
+            <Heading level={3}>Latest deploy</Heading>
+            {deploys?.length ? <Button label="All deploys" size="sm" variant="ghost" onClick={() => onTab('deploys')} /> : null}
+          </HStack>
+          {latest ? (
+            <Card>
+              <VStack gap={3}>
+                <HStack gap={3} hAlign="between" vAlign="start" wrap="wrap">
+                  <VStack gap={1}>
+                    <Text weight="semibold" maxLines={2}>{latest.commit_message ?? 'No commit message'}</Text>
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <DeployStatusLabel status={latest.status} />
+                      <Text type="code" color="secondary">{shortSha(latest.commit_sha)} · {latest.branch}</Text>
+                    </HStack>
+                  </VStack>
+                  <Button label="Logs" size="sm" onClick={() => onLogs(latest.id)} />
+                </HStack>
+                <MetadataList label={{ position: 'start', width: 120 }}>
+                  <MetadataListItem label="Trigger"><Text>{TRIGGER[latest.trigger] ?? latest.trigger}</Text></MetadataListItem>
+                  <MetadataListItem label="Started">
+                    {latest.started_at ? <Timestamp value={latest.started_at} format="relative" /> : <Text color="secondary">Waiting for a worker</Text>}
+                  </MetadataListItem>
+                  <MetadataListItem label="Duration">
+                    <Text hasTabularNumbers>{latest.started_at ? duration(latest.started_at, latest.completed_at) : '—'}</Text>
+                  </MetadataListItem>
+                </MetadataList>
+              </VStack>
+            </Card>
+          ) : (
+            <EmptyState isCompact title="Not deployed yet" description="Start the first deploy with Deploy." />
+          )}
+          {deploys && deploys.length > 1 ? (
+            <List density="compact" hasDividers>
+              {deploys.slice(1, 5).map((d) => (
+                <ListItem key={d.id} label={d.commit_message ?? shortSha(d.commit_sha)}
+                  description={`${shortSha(d.commit_sha)} · ${TRIGGER[d.trigger] ?? d.trigger}`}
+                  startContent={<DeployStatusLabel status={d.status} />}
+                  endContent={<Timestamp value={d.created_at} format="relative_short" />}
+                  onClick={() => onLogs(d.id)} />
+              ))}
+            </List>
+          ) : null}
+        </VStack>
+        <VStack gap={3}>
+          <Heading level={3}>Details</Heading>
+          <Card>
+            <MetadataList label={{ position: 'start', width: 130 }}>
               <MetadataListItem label="URL">
-                {svc.status === 'live' ? <Link href={svc.url} isExternalLink>{svc.url}</Link> : <Text color="secondary">{svc.url}</Text>}
+                {svc.status === 'live' ? <Link href={svc.url} isExternalLink>{svc.url.replace(/^https?:\/\//, '')}</Link>
+                  : <Text color="secondary">{svc.url.replace(/^https?:\/\//, '')} (not live)</Text>}
               </MetadataListItem>
-              <MetadataListItem label="Runtime"><Text>{svc.config?.runtime === 'auto' ? 'Auto-detect' : runtimeLabel(svc.config?.runtime ?? '')}</Text></MetadataListItem>
-              <MetadataListItem label="Region"><RegionName id={svc.region} /></MetadataListItem>
-              <MetadataListItem label="Instance"><Text>{svc.instance_type}</Text></MetadataListItem>
-              {svc.container_started_at && svc.status === 'live' ? (
-                <MetadataListItem label="Running since"><Timestamp value={svc.container_started_at} format="relative" /></MetadataListItem>
-              ) : null}
-            </MetadataList>
-          </VStack>
-        </Card>
-        <Card>
-          <VStack gap={3}>
-            <Heading level={3}>Source</Heading>
-            <MetadataList label={{ position: 'start', width: 140 }}>
               <MetadataListItem label="Repository">
                 {svc.repository ? <Link href={svc.repository.url} isExternalLink>{svc.repository.repo_full_name}</Link> : <Text>—</Text>}
               </MetadataListItem>
-              <MetadataListItem label="Branch"><Text type="code">{svc.repository?.branch}</Text></MetadataListItem>
+              <MetadataListItem label="Branch"><Text type="code">{svc.repository?.branch ?? '—'}</Text></MetadataListItem>
+              <MetadataListItem label="Root directory"><Text type="code">{svc.config?.root_directory || '/'}</Text></MetadataListItem>
+              <MetadataListItem label="Runtime"><Text>{svc.config?.runtime === 'auto' ? 'Auto-detect' : runtimeLabel(svc.config?.runtime ?? '')}</Text></MetadataListItem>
+              <MetadataListItem label="Region"><RegionName id={svc.region} /></MetadataListItem>
+              <MetadataListItem label="Instance"><Text>{svc.instance_type}</Text></MetadataListItem>
               <MetadataListItem label="Auto-deploy">
-                <Text>{svc.repository?.provider === 'github_app' ? (svc.auto_deploy ? 'On push' : 'Off') : 'Not available for public Git URLs'}</Text>
-              </MetadataListItem>
-              <MetadataListItem label="Current deploy">
-                {current ? <HStack gap={2}><DeployStatusLabel status={current.status} /><Text type="code">{shortSha(current.commit_sha)}</Text></HStack>
-                  : <Text color="secondary">None yet</Text>}
+                <Text>{svc.repository?.provider === 'github_app' ? (svc.auto_deploy ? 'On push' : 'Off') : 'Needs GitHub'}</Text>
               </MetadataListItem>
             </MetadataList>
-          </VStack>
-        </Card>
+          </Card>
+          {svc.kind === 'web_service' ? (
+            <>
+              <HStack hAlign="between" vAlign="center">
+                <Heading level={3}>Health and resources</Heading>
+                {m ? <Button label="Metrics" size="sm" variant="ghost" onClick={() => onTab('metrics')} /> : null}
+              </HStack>
+              <Card>
+                {m ? (
+                  <MetadataList label={{ position: 'start', width: 130 }}>
+                    <MetadataListItem label="Health check">
+                      <StatusLabel variant={m.healthy ? 'success' : m.healthy === false ? 'error' : 'neutral'}
+                        label={m.healthy ? `Passing (${svc.config?.health_check_path ?? '/'})` : m.healthy === false ? 'Failing' : 'Not running'} />
+                    </MetadataListItem>
+                    <MetadataListItem label="CPU"><Text hasTabularNumbers>{m.cpu_percent?.toFixed(1) ?? '—'}%</Text></MetadataListItem>
+                    <MetadataListItem label="Memory">
+                      <Text hasTabularNumbers>{bytes(m.memory_bytes)} of {bytes(m.memory_limit_bytes)}</Text>
+                    </MetadataListItem>
+                    <MetadataListItem label="Restarts"><Text hasTabularNumbers>{m.restart_count ?? '—'}</Text></MetadataListItem>
+                    {svc.container_started_at && svc.status === 'live' ? (
+                      <MetadataListItem label="Running since"><Timestamp value={svc.container_started_at} format="relative" /></MetadataListItem>
+                    ) : null}
+                    <MetadataListItem label="Sampled"><Timestamp value={m.ts} format="relative" /></MetadataListItem>
+                  </MetadataList>
+                ) : (
+                  <Text color="secondary">
+                    {metrics.data?.reason ?? 'No samples yet. Rover samples running containers every 30 seconds.'}
+                  </Text>
+                )}
+              </Card>
+            </>
+          ) : null}
+        </VStack>
       </Grid>
     </VStack>
   )
 }
 
-function RegionName({ id }: { id: string }) {
+const TRIGGER: Record<string, string> = { manual: 'Manual deploy', git_push: 'Git push', redeploy: 'Redeploy', rollback: 'Rollback' }
+const KIND: Record<Service['kind'], string> = { web_service: 'Web service', static_site: 'Static site' }
+
+function RegionName({ id, short = false }: { id: string; short?: boolean }) {
   const regions = useRegions()
   const r = regions.data?.regions.find((x) => x.id === id)
-  return <Text>{r ? `${regionLabel(r)} (${r.provider_region_id || r.id})` : id}</Text>
+  if (short) return <Text type="supporting">{r ? `${r.name}${r.city ? ` (${r.city})` : ''}` : id}</Text>
+  return <Text>{r ? regionLabel(r) : id}</Text>
 }
 
 function MetricsTab({ serviceId }: { serviceId: string }) {
@@ -322,7 +398,8 @@ function SettingsTab({ svc }: { svc: Service }) {
 export function ServiceDetailPage() {
   const { serviceId = '' } = useParams()
   const [params, setParams] = useSearchParams()
-  const tab = (TABS.includes(params.get('tab') as TabKey) ? params.get('tab') : 'overview') as TabKey
+  const raw = params.get('tab') === 'deployments' ? 'deploys' : params.get('tab')
+  const tab = (TABS.includes(raw as TabKey) ? raw : 'overview') as TabKey
   const service = useService(serviceId)
   const deploys = useDeploys(serviceId)
   const action = useServiceAction(serviceId)
@@ -333,57 +410,82 @@ export function ServiceDetailPage() {
     setTab('logs')
   }
 
-  usePageMeta(`${service.data?.name ?? 'Service'}${tab === 'overview' ? '' : ` · ${tab[0].toUpperCase()}${tab.slice(1)}`}`)
+  usePageMeta(`${service.data?.name ?? 'Service'}${tab === 'overview' ? '' : ` · ${TAB_LABEL[tab]}`}`)
   return (
     <QueryState query={service} rows={4}>
-      {(svc) => (
-        <VStack gap={5}>
-          <PageHeader
-            title={svc.name}
-            meta={<HStack gap={3} vAlign="center" wrap="wrap"><ServiceStatusLabel status={svc.status} />
-              <Text type="supporting">{svc.repository?.repo_full_name} · {svc.repository?.branch}</Text></HStack>}
-            actions={
-              <>
-                {svc.status === 'live' ? <Button label="Open" href={svc.url} target="_blank" rel="noopener noreferrer"
-                  icon={<Icon icon={ExternalLink} />} /> : null}
-                {svc.status === 'stopped' ? (
-                  <Button label="Start" icon={<Icon icon={Play} />} isLoading={action.isPending}
-                    onClick={() => action.mutate({ path: `/api/services/${svc.id}/start`, success: 'Start requested' })} />
-                ) : svc.current_deployment_id && (svc.status === 'live' || svc.status === 'failed') ? (
-                  <>
-                    <Button label="Restart" icon={<Icon icon={RotateCw} />} isLoading={action.isPending}
-                      onClick={() => action.mutate({ path: `/api/services/${svc.id}/restart`, success: 'Restart requested' })} />
-                    <Button label="Stop" icon={<Icon icon={Square} />}
-                      onClick={() => action.mutate({ path: `/api/services/${svc.id}/stop`, success: 'Stop requested' })} />
-                  </>
-                ) : null}
-                <Button label="Manual deploy" variant="primary" icon={<Icon icon={Rocket} />} isLoading={action.isPending}
-                  onClick={() => action.mutate({ path: `/api/services/${svc.id}/deploys`, success: 'Deploy queued' })} />
-              </>
-            }
-          />
-          <TabList value={tab} onChange={setTab} hasDivider>
-            <Tab value="overview" label="Overview" />
-            <Tab value="deployments" label="Deployments" />
-            <Tab value="logs" label="Logs" />
-            <Tab value="environment" label="Environment" />
-            <Tab value="domains" label="Domains" />
-            <Tab value="metrics" label="Metrics" />
-            <Tab value="settings" label="Settings" />
-          </TabList>
-          {tab === 'overview' ? <OverviewTab svc={svc} onLogs={() => openLogs(deploys.data?.[0]?.id)} /> : null}
-          {tab === 'deployments' ? (
-            <QueryState query={deploys}>
-              {(rows) => <DeploymentsTable deployments={rows} currentId={svc.current_deployment_id} onLogs={openLogs} />}
-            </QueryState>
-          ) : null}
-          {tab === 'logs' ? <LogViewer key={logDeploy ?? 'latest'} serviceId={svc.id} initialDeploymentId={logDeploy} /> : null}
-          {tab === 'environment' ? <EnvTab serviceId={svc.id} /> : null}
-          {tab === 'domains' ? <DomainsPanel serviceId={svc.id} /> : null}
-          {tab === 'metrics' ? <MetricsTab serviceId={svc.id} /> : null}
-          {tab === 'settings' ? <SettingsTab key={svc.updated_at} svc={svc} /> : null}
-        </VStack>
-      )}
+      {(svc) => {
+        const latest = deploys.data?.[0]
+        const busy = latest ? IN_PROGRESS.includes(latest.status) : false
+        return (
+          <VStack gap={5}>
+            <PageHeader
+              breadcrumbs={[{ label: 'Services', href: '/dashboard/services' }, { label: svc.name }]}
+              title={svc.name}
+              meta={
+                <VStack gap={1}>
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <ServiceStatusLabel status={svc.status} />
+                    <Text color="secondary">·</Text>
+                    <Text type="supporting">{KIND[svc.kind]}</Text>
+                    <Text color="secondary">·</Text>
+                    <Text type="supporting">{svc.config?.runtime === 'auto' ? 'Auto-detect' : runtimeLabel(svc.config?.runtime ?? '')}</Text>
+                    <Text color="secondary">·</Text>
+                    <RegionName id={svc.region} short />
+                    {svc.status === 'live' ? (
+                      <>
+                        <Text color="secondary">·</Text>
+                        <Link href={svc.url} isExternalLink>{svc.url.replace(/^https?:\/\//, '')}</Link>
+                      </>
+                    ) : null}
+                  </HStack>
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    {svc.repository ? <Link href={svc.repository.url} isExternalLink>{svc.repository.repo_full_name}</Link> : null}
+                    <Text type="code" color="secondary">{svc.repository?.branch}</Text>
+                    {latest ? (
+                      <Text type="supporting">
+                        Last deploy {shortSha(latest.commit_sha)} <Timestamp value={latest.created_at} format="relative" />
+                      </Text>
+                    ) : null}
+                  </HStack>
+                </VStack>
+              }
+              actions={
+                <>
+                  {svc.status === 'stopped' ? (
+                    <Button label="Start" icon={<Icon icon={Play} />} isLoading={action.isPending}
+                      onClick={() => action.mutate({ path: `/api/services/${svc.id}/start`, success: 'Start requested' })} />
+                  ) : svc.current_deployment_id && (svc.status === 'live' || svc.status === 'failed') ? (
+                    <DropdownMenu button={{ label: 'Actions', variant: 'secondary' }} alignment="end" menuWidth={200}>
+                      <DropdownMenuItem label="Restart" icon={<Icon icon={RotateCw} />}
+                        onClick={() => action.mutate({ path: `/api/services/${svc.id}/restart`, success: 'Restart requested' })} />
+                      <DropdownMenuItem label="Stop" icon={<Icon icon={Square} />}
+                        onClick={() => action.mutate({ path: `/api/services/${svc.id}/stop`, success: 'Stop requested' })} />
+                    </DropdownMenu>
+                  ) : null}
+                  <Button label={busy ? 'Deploying…' : 'Deploy'} variant="primary" icon={<Icon icon={Rocket} />}
+                    isLoading={action.isPending} isDisabled={busy}
+                    onClick={() => action.mutate({ path: `/api/services/${svc.id}/deploys`, success: 'Deploy queued' })} />
+                </>
+              }
+            />
+            <TabList value={tab} onChange={setTab} hasDivider>
+              {TABS.map((t) => <Tab key={t} value={t} label={TAB_LABEL[t]} />)}
+            </TabList>
+            {tab === 'overview' ? <OverviewTab svc={svc} deploys={deploys.data} onLogs={openLogs} onTab={setTab} /> : null}
+            {tab === 'events' ? <EventsTab serviceId={svc.id} onLogs={openLogs} /> : null}
+            {tab === 'deploys' ? (
+              <QueryState query={deploys}>
+                {(rows) => <DeploymentsTable deployments={rows} currentId={svc.current_deployment_id} onLogs={openLogs} />}
+              </QueryState>
+            ) : null}
+            {tab === 'logs' ? <LogViewer key={logDeploy ?? 'latest'} serviceId={svc.id} initialDeploymentId={logDeploy} /> : null}
+            {tab === 'metrics' ? <MetricsTab serviceId={svc.id} /> : null}
+            {tab === 'environment' ? <EnvTab serviceId={svc.id} /> : null}
+            {tab === 'domains' ? <DomainsPanel serviceId={svc.id} /> : null}
+            {tab === 'settings' ? <SettingsTab key={svc.updated_at} svc={svc} /> : null}
+          </VStack>
+        )
+      }}
     </QueryState>
   )
 }

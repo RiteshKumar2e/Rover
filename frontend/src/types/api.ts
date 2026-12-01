@@ -120,6 +120,19 @@ export interface DeploymentEvent {
   created_at: string
 }
 
+export interface ActivityItem {
+  id: string
+  kind: 'deploy' | 'service' | 'env' | 'domain' | 'deployment' | string
+  action: string
+  status: string | null
+  title: string
+  detail: string | null
+  deployment_id: string | null
+  commit_sha: string | null
+  actor: string | null
+  created_at: string
+}
+
 export interface LogLine {
   id: number
   ts: string

@@ -82,9 +82,18 @@ def _slugify(text: str) -> str:
     return slug or "workspace"
 
 
+class SignupNotAllowed(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status.HTTP_403_FORBIDDEN,
+                         "Rover is in private beta. This email is not on the invite list; ask the operator for an invite.")
+
+
 def _create_user(db: Session, email: str, password_hash: str, name: str, request: Request, *,
                  verified: bool = False, via: str = "password") -> User:
-    """New user with a personal workspace on the default plan."""
+    """New user with a personal workspace on the default plan. Every sign-up path goes through here,
+    so the private-beta invite list (SIGNUP_ALLOWLIST) is enforced in one place."""
+    if not get_settings().signup_allowed(email):
+        raise SignupNotAllowed()
     user = User(email=email, password_hash=password_hash, name=name.strip(),
                 email_verified_at=utcnow() if verified else None)
     db.add(user)
@@ -269,7 +278,11 @@ def oauth_callback(provider: str, request: Request, code: str | None = None, sta
             log.warning("oauth %s failed: %s", provider, exc)
             resp = _login_redirect("oauth_failed")
         else:
-            user = _oauth_user(db, ident, request)
+            try:
+                user = _oauth_user(db, ident, request)
+            except SignupNotAllowed:
+                db.rollback()
+                return _login_redirect("not_invited")
             resp = RedirectResponse(f"{get_settings().app_url}{saved['n']}", status_code=303)
             create_session(db, user, request, resp)
             audit(db, "user.login", actor_id=user.id, ip=client_ip(request), via=provider)

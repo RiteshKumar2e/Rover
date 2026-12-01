@@ -36,6 +36,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_')
   return {
     plugins: [react(), seo(env.VITE_SITE_URL)],
+    // A second dev server (e.g. a throwaway audit instance) must not share the dependency cache with
+    // `npm run dev`, or each re-optimisation breaks the other's open tabs ("Outdated Optimize Dep").
+    cacheDir: process.env.ROVER_VITE_CACHE_DIR || 'node_modules/.vite',
     server: {
       port: 5173,
       // Allow tunnels (e.g. `ngrok http 5173`) so GitHub webhooks can reach the dev server.

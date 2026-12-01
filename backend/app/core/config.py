@@ -5,7 +5,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # Rover stores everything in Turso: DATABASE_URL=libsql://<db>-<org>.turso.io plus TURSO_AUTH_TOKEN.
     # There is no local database file. Only the test suite (ROVER_ENV=test) uses a throwaway libSQL file.
-    database_url: str = Field(default="", alias="DATABASE_URL")
+    database_url: str = Field(default="", validation_alias=AliasChoices("DATABASE_URL", "TURSO_DATABASE_URL"))
     turso_auth_token: str = Field(default="", alias="TURSO_AUTH_TOKEN")
     redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
 
@@ -90,6 +90,19 @@ class Settings(BaseSettings):
     oci_runtime: str = Field(default="", alias="ROVER_OCI_RUNTIME")  # e.g. runsc (gVisor)
     image_prefix: str = Field(default="rover", alias="ROVER_IMAGE_PREFIX")
     build_timeout_seconds: int = Field(default=1800, alias="BUILD_TIMEOUT_SECONDS")
+    # Builds run one at a time by default (a laptop has little CPU/RAM to spare).
+    max_concurrent_builds: int = Field(default=1, ge=1, le=8, alias="MAX_CONCURRENT_BUILDS")
+
+    # ---- Private beta controls (comma-separated; empty = no restriction) ----------------------------
+    # Who may create an account: full emails or "@domain". Applies to password and GitHub/Google sign-up.
+    signup_allowlist: str = Field(default="", alias="SIGNUP_ALLOWLIST")
+    # Which repositories may be deployed: "owner" or "owner/repo". Everything else is refused.
+    trusted_repos: str = Field(default="", alias="TRUSTED_REPOS")
+    # Give each live service its own temporary Cloudflare Quick Tunnel URL (no domain needed).
+    service_tunnels: bool = Field(default=False, alias="SERVICE_TUNNELS")
+    cloudflared_image: str = Field(default="cloudflare/cloudflared:2025.4.0", alias="CLOUDFLARED_IMAGE")
+    # Internal metrics address of the Rover app tunnel (docker compose "tunnel" profile).
+    tunnel_metrics_url: str = Field(default="http://cloudflared:2000", alias="TUNNEL_METRICS_URL")
     health_check_timeout_seconds: int = Field(default=120, alias="HEALTH_CHECK_TIMEOUT_SECONDS")
 
     rate_limit_auth_per_minute: int = Field(default=10, alias="RATE_LIMIT_AUTH_PER_MINUTE")
@@ -112,6 +125,20 @@ class Settings(BaseSettings):
         if not self.turso_auth_token and "auth_token" not in url:
             raise ValueError("TURSO_AUTH_TOKEN is not set. Add it to backend/.env.")
         return self
+
+    @staticmethod
+    def _list(value: str) -> list[str]:
+        return [v.strip().lower() for v in value.split(",") if v.strip()]
+
+    def signup_allowed(self, email: str) -> bool:
+        rules = self._list(self.signup_allowlist)
+        email = email.lower()
+        return not rules or any(email == r or (r.startswith("@") and email.endswith(r)) for r in rules)
+
+    def repo_trusted(self, full_name: str) -> bool:
+        rules = self._list(self.trusted_repos)
+        name = full_name.lower()
+        return not rules or any(name == r or name.split("/")[0] == r for r in rules)
 
     @property
     def is_production(self) -> bool:

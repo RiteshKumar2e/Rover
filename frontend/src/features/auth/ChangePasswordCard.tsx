@@ -12,7 +12,8 @@ import { PasswordInput, PasswordRequirements } from '../../components/PasswordIn
 import { ApiError, post } from '../../services/api'
 import { changePasswordSchema, type ChangePasswordValues } from './schemas'
 
-export function ChangePasswordCard() {
+/** `bare` renders just the form, for use inside a settings section that has its own title. */
+export function ChangePasswordCard({ bare = false }: { bare?: boolean } = {}) {
   const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const form = useForm<ChangePasswordValues>({
@@ -40,18 +41,17 @@ export function ChangePasswordCard() {
       </>
     )} />
   )
-  return (
-    <Card>
-      <Form onSubmit={submit} gap={3}>
-        <Heading level={3}>Change password</Heading>
-        <Text type="supporting">Other devices are signed out when you change your password.</Text>
-        {done ? <Banner status="success" title="Password changed" description="Other sessions have been signed out." /> : null}
-        {error ? <Banner status="error" title={error} /> : null}
-        {field('current', 'Current password', 'current-password')}
-        {field('password', 'New password', 'new-password', true)}
-        {field('confirm', 'Confirm new password', 'new-password')}
-        <HStack><Button type="submit" label="Change password" variant="primary" isLoading={form.formState.isSubmitting} /></HStack>
-      </Form>
-    </Card>
+  const body = (
+    <Form onSubmit={submit} gap={3}>
+      {bare ? null : <Heading level={3}>Change password</Heading>}
+      {bare ? null : <Text type="supporting">Other devices are signed out when you change your password.</Text>}
+      {done ? <Banner status="success" title="Password changed" description="Other sessions have been signed out." /> : null}
+      {error ? <Banner status="error" title={error} /> : null}
+      {field('current', 'Current password', 'current-password')}
+      {field('password', 'New password', 'new-password', true)}
+      {field('confirm', 'Confirm new password', 'new-password')}
+      <HStack><Button type="submit" label="Change password" variant="primary" isLoading={form.formState.isSubmitting} /></HStack>
+    </Form>
   )
+  return bare ? body : <Card>{body}</Card>
 }

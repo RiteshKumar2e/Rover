@@ -1,6 +1,6 @@
 import {
   Activity, BookOpen, Building2, Clock, Code2, Database, FileCode2, Globe, History, Layers, LifeBuoy, Mail,
-  Network, Newspaper, Rocket, Rows3, Server, Shield, Sparkles, Users, Workflow, Zap, type LucideIcon,
+  Network, Rocket, Rows3, Server, Shield, Sparkles, Users, Workflow, Zap, type LucideIcon,
 } from 'lucide-react'
 
 /** Single source of truth for public navigation, the footer and the sitemap. */
@@ -38,8 +38,6 @@ export const DEVELOPERS: NavLink[] = [
 ]
 
 export const RESOURCES: NavLink[] = [
-  { title: 'Blog', href: '/blog', description: 'Engineering notes and announcements', icon: Newspaper },
-  { title: 'Customer stories', href: '/customers', description: 'Example architectures', icon: Users },
   { title: 'Security', href: '/security', description: 'How Rover isolates and protects workloads', icon: Shield },
   { title: 'About Rover', href: '/about', description: 'Mission and product direction', icon: Building2 },
   { title: 'Contact', href: '/contact', description: 'Questions, sales and support', icon: Mail },

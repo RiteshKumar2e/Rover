@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, get_db
 from app.models import (
     Deployment, DeploymentEvent, Domain, EnvironmentVariable, GitHubInstallation, LogLine, RepositoryConnection,
-    Service, ServiceConfiguration, ServiceMetric, User,
+    AuditLog, Service, ServiceConfiguration, ServiceMetric, User,
 )
 from app.models.base import utcnow
 from app.schemas.resources import (ApplySuggestionIn, DeployIn, EnvVarIn, EnvVarOut, ServiceConfigIn, ServiceCreate,
@@ -86,6 +86,7 @@ def create_service(body: ServiceCreate, user: User = Depends(current_user), db: 
     except QuotaExceeded as exc:
         raise HTTPException(402, str(exc)) from exc
     repo = _resolve_source(db, org_id, body)
+    deploys.require_trusted(repo.repo_full_name)
     svc = Service(organization_id=org_id, project_id=project.id, name=body.name.strip(),
                   slug=deploys.unique_service_slug(db, body.name), kind=body.kind, region=region.id,
                   instance_type=body.instance_type, auto_deploy=body.auto_deploy)
@@ -281,6 +282,8 @@ def _service_action(service_id: str, action: str, user: User, db: Session) -> di
         raise HTTPException(409, f"Service is {svc.status}")
     if action == "start" and svc.status != "stopped":
         raise HTTPException(409, "Service is not stopped")
+    audit(db, f"service.{action}_requested", org_id=svc.organization_id, actor_id=user.id, target_type="service",
+          target_id=svc.id)
     deploys.lifecycle_job(db, svc, f"{action}_service", user.id)
     return {"status": "accepted"}
 
@@ -437,6 +440,49 @@ def service_events(service_id: str, limit: int = Query(100, le=500), user: User 
         Deployment.service_id == svc.id).order_by(DeploymentEvent.created_at.desc()).limit(limit)).all()
     return [{"id": e.id, "deployment_id": e.deployment_id, "commit_sha": sha, "from_status": e.from_status,
              "to_status": e.to_status, "message": e.message, "created_at": e.created_at} for e, sha in rows]
+
+
+# Human wording for audited actions shown in a service's activity feed.
+_ACTIVITY_TITLES = {
+    "service.created": "Service created", "service.updated": "Settings changed",
+    "service.config_suggestion_applied": "Build suggestion applied", "service.restart_requested": "Restart requested",
+    "service.stop_requested": "Stop requested", "service.start_requested": "Start requested",
+    "env.set": "Environment variable set", "env.deleted": "Environment variable deleted",
+    "domain.added": "Domain added", "domain.verified": "Domain verified", "domain.removed": "Domain removed",
+    "deployment.cancel": "Deploy cancelled",
+}
+
+
+@router.get("/services/{service_id}/activity")
+def service_activity(service_id: str, limit: int = Query(100, ge=1, le=300), user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    """One timeline for a service: deploy state changes plus audited actions (settings, env, domains, lifecycle).
+    Everything comes from stored records; nothing is synthesised."""
+    svc = get_service(db, user, service_id)
+    items: list[dict] = []
+    for e, sha in db.execute(select(DeploymentEvent, Deployment.commit_sha).join(Deployment).where(
+            Deployment.service_id == svc.id).order_by(DeploymentEvent.created_at.desc()).limit(limit)).all():
+        items.append({"id": f"ev-{e.id}", "kind": "deploy", "action": f"deploy.{e.to_status}", "status": e.to_status,
+                      "title": e.message or e.to_status, "detail": None, "deployment_id": e.deployment_id,
+                      "commit_sha": sha, "actor": None, "created_at": e.created_at})
+    domain_ids = list(db.scalars(select(Domain.id).where(Domain.service_id == svc.id)))
+    deploy_ids = list(db.scalars(select(Deployment.id).where(Deployment.service_id == svc.id)))
+    targets = (AuditLog.target_type == "service") & (AuditLog.target_id == svc.id)
+    if domain_ids:
+        targets |= (AuditLog.target_type == "domain") & AuditLog.target_id.in_(domain_ids)
+    if deploy_ids:
+        targets |= (AuditLog.target_type == "deployment") & AuditLog.target_id.in_(deploy_ids)
+    rows = db.execute(select(AuditLog, User.email).outerjoin(User, User.id == AuditLog.actor_user_id)
+                      .where(targets).order_by(AuditLog.created_at.desc()).limit(limit)).all()
+    for a, email in rows:
+        d = a.details or {}
+        detail = d.get("key") or d.get("hostname") or (", ".join(d["fields"]) if isinstance(d.get("fields"), list) else None)
+        items.append({"id": f"au-{a.id}", "kind": a.action.split(".")[0], "action": a.action, "status": None,
+                      "title": _ACTIVITY_TITLES.get(a.action, a.action), "detail": detail,
+                      "deployment_id": a.target_id if a.target_type == "deployment" else None, "commit_sha": None,
+                      "actor": email, "created_at": a.created_at})
+    items.sort(key=lambda i: i["created_at"], reverse=True)
+    return items[:limit]
 
 
 @router.get("/services/{service_id}/metrics")

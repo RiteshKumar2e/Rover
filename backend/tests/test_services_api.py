@@ -231,3 +231,21 @@ def test_logs_endpoint_filters(user, jobs):
     assert len(only_err) == 1
     dl = c.get(f"/api/services/{svc['id']}/logs/download", params={"stream": "build"})
     assert "attachment" in dl.headers["content-disposition"] and "[ERROR]" in dl.text
+
+
+def test_service_activity_merges_deploy_events_and_audits(user, jobs):
+    c = user["client"]
+    p = make_project(c, user["org_id"])
+    svc = c.post("/api/services", json=service_payload(p["id"])).json()
+    assert c.put(f"/api/services/{svc['id']}/env", json={"key": "FEATURE_X", "value": "1"}).status_code == 200
+    assert c.patch(f"/api/services/{svc['id']}", json={"start_command": "node a.js"}).status_code == 200
+    items = c.get(f"/api/services/{svc['id']}/activity").json()
+    actions = [i["action"] for i in items]
+    assert "service.created" in actions and "service.updated" in actions and "deploy.queued" in actions
+    env = next(i for i in items if i["action"] == "env.set")
+    assert env["detail"] == "FEATURE_X" and env["actor"] == "ada@example.com" and env["title"] == "Environment variable set"
+    assert items == sorted(items, key=lambda i: i["created_at"], reverse=True)
+    assert "1" not in [i["detail"] for i in items]  # values are never exposed, only keys
+    other = make_client()
+    register(other, "eve@example.com")
+    assert other.get(f"/api/services/{svc['id']}/activity").status_code == 404

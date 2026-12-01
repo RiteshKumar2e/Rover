@@ -21,21 +21,28 @@ x-backend-env-file: &backend-env-file
 # Container-specific overrides on top of backend/.env (hostnames inside the compose network).
 # DATABASE_URL is NOT overridden: API and worker use the Turso database from backend/.env.
 x-backend-overrides: &backend-overrides
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}@redis:6379/0
 
 services:
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
+    # Password required: customer containers could otherwise reach the host's loopback port through
+    # host.docker.internal and inject jobs into the build queue.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}
     volumes: [redisdata:/data]
-    # Loopback only: lets an API started on the host (uvicorn, REDIS_URL=redis://localhost:6379/0)
-    # share the queue and worker heartbeats with the worker container. Never exposed to the network.
+    # Loopback only: lets an API started on the host (uvicorn) share the queue and worker heartbeats
+    # with the worker container. Never exposed to the network.
     ports: ["127.0.0.1:6379:6379"]
     networks: [rover-internal]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
       interval: 5s
       retries: 10
+    mem_limit: 128m
+    cpus: 0.25
+    stop_grace_period: 10s
     restart: unless-stopped
 
   api:
@@ -49,6 +56,15 @@ services:
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/status', timeout=5).status == 200 else 1)"]
+      interval: 15s
+      timeout: 8s
+      start_period: 40s
+      retries: 5
+    mem_limit: 512m
+    cpus: 1.0
+    stop_grace_period: 20s
     restart: unless-stopped
 
   worker:
@@ -71,6 +87,16 @@ services:
       - builds:/var/lib/rover/builds
       - traefik-routes:/etc/traefik/dynamic
     networks: [rover-internal]
+    # The worker orchestrates builds through the host Docker daemon; BuildKit and customer containers
+    # get their own limits (MAX_CONCURRENT_BUILDS, BUILD_TIMEOUT_SECONDS, per-service CPU/RAM/PIDs).
+    healthcheck:
+      test: ["CMD-SHELL", "docker info >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+    mem_limit: 512m
+    cpus: 1.0
+    stop_grace_period: 60s
     restart: unless-stopped
 
   traefik:
@@ -88,14 +114,41 @@ services:
       - letsencrypt:/letsencrypt
     networks: [rover-edge]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.5
     restart: unless-stopped
 
   frontend:
     # frontend/.env (public VITE_* values) is read by Vite during this image build.
     build: { context: ., dockerfile: infrastructure/docker/frontend.Dockerfile }
-    ports: ["5173:8080"]
-    depends_on: [api]
+    # The Rover app (SPA + /api proxy) on http://localhost:8080. Loopback only; the public URL is the
+    # Cloudflare tunnel below. Port 5173 stays free for `npm run dev`.
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      api: { condition: service_healthy }
     networks: [rover-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      retries: 5
+    mem_limit: 64m
+    cpus: 0.25
+    restart: unless-stopped
+
+  # Temporary public URL for the Rover app: https://<random>.trycloudflare.com (no account, no domain).
+  # The hostname changes every time this container restarts. Start with scripts\start-tunnel.ps1.
+  cloudflared:
+    image: cloudflare/cloudflared:2025.4.0
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://frontend:8080"]
+    depends_on:
+      frontend: { condition: service_healthy }
+    networks: [rover-internal]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.25
     restart: unless-stopped
 
   # Monitoring UIs bind to 127.0.0.1 only: reach them over SSH tunnel / VPN, never publicly.

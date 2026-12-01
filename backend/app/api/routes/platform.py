@@ -87,7 +87,8 @@ def verify_domain(domain_id: str, user: User = Depends(current_user), db: Sessio
         tls = get_settings().deployment_url_scheme == "https"
         # Traefik requests the certificate from Let's Encrypt once the route exists.
         d.certificate_status = "requested" if tls else "not_configured"
-        audit(db, "domain.verified", org_id=d.organization_id, actor_id=user.id, target_type="domain", target_id=d.id)
+        audit(db, "domain.verified", org_id=d.organization_id, actor_id=user.id, target_type="domain", target_id=d.id,
+              hostname=d.hostname)
         db.commit()
         _sync_routes(db, d.service_id)
     db.commit()
@@ -97,11 +98,12 @@ def verify_domain(domain_id: str, user: User = Depends(current_user), db: Sessio
 @router.delete("/domains/{domain_id}", status_code=204)
 def delete_domain(domain_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     d = _get_domain(db, user, domain_id)
-    if d.kind == "generated":
+    if d.kind in ("generated", "tunnel"):
         raise HTTPException(409, "The generated service URL cannot be removed")
     d.deleted_at = utcnow()
     d.hostname = f"deleted-{d.id}.{d.hostname}"[:253]
-    audit(db, "domain.removed", org_id=d.organization_id, actor_id=user.id, target_type="domain", target_id=d.id)
+    audit(db, "domain.removed", org_id=d.organization_id, actor_id=user.id, target_type="domain", target_id=d.id,
+          hostname=d.hostname)
     db.commit()
     _sync_routes(db, d.service_id)
     return Response(status_code=204)

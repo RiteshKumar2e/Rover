@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models import Deployment, DeploymentEvent, Service, WorkerJob
 from app.services import state_machine as sm
 from app.services.audit import audit
@@ -58,6 +59,13 @@ def _dispatch(db: Session, dep: Deployment, kind: str, payload: dict) -> None:
         db.commit()
 
 
+def require_trusted(repo_full_name: str) -> None:
+    """Private beta: only repositories on TRUSTED_REPOS may be built (customer code runs on the operator's machine)."""
+    if not get_settings().repo_trusted(repo_full_name):
+        raise HTTPException(403, f"{repo_full_name} is not on this Rover installation's trusted repository list "
+                                 "(TRUSTED_REPOS). Ask the operator to add it.")
+
+
 def create_deployment(db: Session, svc: Service, *, trigger: str, actor_id: str | None,
                       commit_sha: str | None = None, commit_message: str | None = None,
                       rollback_of: Deployment | None = None) -> Deployment:
@@ -65,6 +73,7 @@ def create_deployment(db: Session, svc: Service, *, trigger: str, actor_id: str 
         raise HTTPException(409, "Service is suspended")
     if svc.repository is None:
         raise HTTPException(409, "Service has no source repository")
+    require_trusted(svc.repository.repo_full_name)
     require_deployable(db, svc.region)  # never falls back to another region
     try:
         check_can_run(db, svc.organization_id)

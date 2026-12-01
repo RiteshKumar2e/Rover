@@ -6,6 +6,8 @@ runs in threads so cancellation checks and the runtime sweep keep flowing.
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import datetime, timezone
 
 from arq import cron
 from arq.connections import RedisSettings
@@ -49,15 +51,20 @@ async def runtime_sweep(ctx) -> None:
 
 async def heartbeat(ctx) -> None:
     """Advertise this worker for its region; a region is deployable only while this key exists."""
-    await ctx["redis"].set(heartbeat_key(get_settings().region), "online", ex=HEARTBEAT_TTL)
+    status = await asyncio.to_thread(pipeline.host_status)
+    status.update(region=get_settings().region, at=datetime.now(timezone.utc).isoformat())
+    await ctx["redis"].set(heartbeat_key(get_settings().region), json.dumps(status), ex=HEARTBEAT_TTL)
 
 
 async def on_startup(ctx) -> None:
     await heartbeat(ctx)
+    # After a reboot, tunnel containers come back with new URLs; record them.
+    asyncio.get_running_loop().run_in_executor(None, pipeline.refresh_tunnels)
 
 
 async def reconcile(ctx) -> None:
     await asyncio.to_thread(pipeline.reconcile_deleted)
+    await asyncio.to_thread(pipeline.refresh_tunnels)
 
 
 class WorkerSettings:

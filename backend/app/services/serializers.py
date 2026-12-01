@@ -5,9 +5,22 @@ from app.core.config import get_settings
 from app.models import Deployment, Domain, Service
 
 
+def tunnel_url(svc: Service) -> str | None:
+    """The service's temporary Cloudflare Quick Tunnel URL, if the worker has started one."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import object_session
+
+    from app.models import Domain
+
+    db = object_session(svc)
+    host = db.scalar(select(Domain.hostname).where(Domain.service_id == svc.id, Domain.kind == "tunnel",
+                                                    Domain.deleted_at.is_(None))) if db else None
+    return f"https://{host}" if host else None
+
+
 def service_url(svc: Service) -> str:
     s = get_settings()
-    return f"{s.deployment_url_scheme}://{svc.slug}.{s.deployment_base_domain}"
+    return tunnel_url(svc) or f"{s.deployment_url_scheme}://{svc.slug}.{s.deployment_base_domain}"
 
 
 def service_dict(svc: Service) -> dict:
@@ -18,6 +31,7 @@ def service_dict(svc: Service) -> dict:
         "name": svc.name, "slug": svc.slug, "kind": svc.kind, "status": svc.status, "region": svc.region,
         "instance_type": svc.instance_type, "auto_deploy": svc.auto_deploy,
         "current_deployment_id": svc.current_deployment_id, "url": service_url(svc),
+        "url_is_temporary": tunnel_url(svc) is not None,
         "container_started_at": svc.container_started_at, "last_active_at": svc.last_active_at,
         "created_at": svc.created_at, "updated_at": svc.updated_at,
         "config": None if cfg is None else {
