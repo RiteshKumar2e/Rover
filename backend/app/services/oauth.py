@@ -16,6 +16,10 @@ class OAuthError(Exception):
     pass
 
 
+class OAuthUnverifiedEmail(OAuthError):
+    """The provider account has no verified email, so Rover cannot safely sign it in."""
+
+
 @dataclass
 class Identity:
     provider: str
@@ -69,7 +73,7 @@ def _github_identity(code: str, _verifier: str) -> Identity:
         emails = c.get("https://api.github.com/user/emails", headers=auth).json()
     primary = next((e for e in emails if isinstance(e, dict) and e.get("primary") and e.get("verified")), None)
     if not primary:
-        raise OAuthError("Your GitHub account has no verified primary email")
+        raise OAuthUnverifiedEmail("Your GitHub account has no verified primary email")
     return Identity("github", str(user["id"]), primary["email"].lower(), user.get("name") or user.get("login") or "")
 
 
@@ -85,7 +89,7 @@ def _google_identity(code: str, verifier: str) -> Identity:
         info = c.get("https://openidconnect.googleapis.com/v1/userinfo",
                      headers={"Authorization": f"Bearer {access}"}).json()
     if not info.get("email") or not info.get("email_verified"):
-        raise OAuthError("Your Google account email is not verified")
+        raise OAuthUnverifiedEmail("Your Google account email is not verified")
     return Identity("google", str(info["sub"]), info["email"].lower(), info.get("name") or "")
 
 

@@ -25,6 +25,7 @@ import { usePageMeta } from '../../hooks/usePageMeta'
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { ConsentBanner } from '../../features/consent'
 import { TURNSTILE_SITE_KEY, Turnstile, type TurnstileAction } from '../../features/auth/Turnstile'
+import { OtpDialog } from '../../features/auth/OtpDialog'
 import { OAUTH_ERRORS, OAuthButtons } from '../../features/auth/OAuthButtons'
 
 function AuthCard({ title, subtitle, children, footer }: {
@@ -159,20 +160,23 @@ function safeNext(next: string | null): string {
 
 export function LoginPage() {
   usePageMeta('Sign in', 'Sign in to your Rover account.')
-  const { me } = useSession()
+  const { me, logout } = useSession()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [error, setError] = useState<string | null>(null)
   const [notice] = useState(takeSessionNotice)
+  // Signed in but the email isn't verified yet: finish with the emailed code before continuing.
+  const [verifyFor, setVerifyFor] = useState<string | null>(null)
   const form = useForm<LoginValues>({ resolver: zodResolver(loginSchema), defaultValues: { email: '', password: '' } })
-  if (me) return <Navigate to={safeNext(params.get('next'))} replace />
+  if (me && !verifyFor) return <Navigate to={safeNext(params.get('next'))} replace />
   const submit = form.handleSubmit(async (values) => {
     setError(null)
     try {
       const data = await post<Me>('/api/auth/login', values)
+      if (!data.user.email_verified) setVerifyFor(data.user.email)
       qc.setQueryData(['me'], data)
-      navigate(safeNext(params.get('next')))
+      if (data.user.email_verified) navigate(safeNext(params.get('next')))
     } catch (e) {
       setError(errorText(e))
     }
@@ -195,28 +199,35 @@ export function LoginPage() {
           <Link href="/forgot-password">Forgot your password?</Link>
         </HStack>
       </Form>
+      {verifyFor ? (
+        <OtpDialog isOpen email={verifyFor} sendOnOpen onVerified={() => navigate(safeNext(params.get('next')))}
+          onSignOut={async () => { await logout(); setVerifyFor(null) }} />
+      ) : null}
     </AuthCard>
   )
 }
 
 export function RegisterPage() {
   usePageMeta('Create your account', 'Create a Rover account and deploy from Git in minutes.')
-  const { me } = useSession()
+  const { me, logout } = useSession()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
+  const [verifyFor, setVerifyFor] = useState<string | null>(null)
   const spam = useAntiSpam('signup')
   const form = useForm<RegisterValues>({ resolver: zodResolver(registerSchema),
     defaultValues: { name: '', email: '', password: '' } })
-  if (me) return <Navigate to="/dashboard" replace />
+  if (me && !verifyFor) return <Navigate to="/dashboard" replace />
   const submit = form.handleSubmit(async (values) => {
     setError(null)
     const blocked = spam.blocker()
     if (blocked) { setError(blocked); return }
     try {
       const data = await post<Me>('/api/auth/register', { ...values, ...spam.payload })
+      // The account exists; the emailed code finishes it. Verified accounts (none today) skip the popup.
+      if (!data.user.email_verified) setVerifyFor(data.user.email)
       qc.setQueryData(['me'], data)
-      navigate('/dashboard')
+      if (data.user.email_verified) navigate('/dashboard')
     } catch (e) {
       setError(errorText(e))
       spam.reset()
@@ -235,6 +246,10 @@ export function RegisterPage() {
         <Text type="supporting">By creating an account you agree to the <Link href="/legal/terms">Terms</Link> and <Link href="/legal/privacy">Privacy Policy</Link>.</Text>
         <Button type="submit" label="Create account" variant="primary" isLoading={form.formState.isSubmitting} width="100%" />
       </Form>
+      {verifyFor ? (
+        <OtpDialog isOpen email={verifyFor} onVerified={() => navigate('/dashboard')}
+          onSignOut={async () => { await logout(); setVerifyFor(null) }} />
+      ) : null}
     </AuthCard>
   )
 }

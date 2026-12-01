@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 from datetime import timedelta
 
 import httpx
@@ -17,13 +18,14 @@ from app.core.db import get_db
 from app.models import EmailToken, OAuthAccount, Organization, OrganizationMember, User, UserSession
 from app.models.base import new_id, utcnow
 from app.schemas.auth import (
-    ChangePasswordIn, EmailIn, LoginIn, MeOut, OrgOut, RegisterIn, ResetPasswordIn, SessionOut, TokenIn, UserOut,
+    ChangePasswordIn, EmailIn, LoginIn, MeOut, OrgOut, OtpIn, RegisterIn, ResetPasswordIn, SessionOut, TokenIn,
+    UserOut,
 )
 from app.security import antispam
 from app.security.crypto import (
     constant_time_equals, decrypt, encrypt, hash_password, hash_token, new_token, verify_password,
 )
-from app.security.ratelimit import client_ip, limit_auth
+from app.security.ratelimit import client_ip, hit, limit_auth
 from app.security.sessions import (
     SESSION_COOKIE, create_session, lookup_session, revoke_all_sessions, revoke_session,
 )
@@ -70,11 +72,38 @@ def _consume_email_token(db: Session, token: str, purpose: str) -> User:
     return user
 
 
+OTP_TTL = timedelta(minutes=10)
+OTP_RESEND_AFTER = timedelta(seconds=60)
+OTP_MAX_ATTEMPTS = 5  # wrong codes per user per 15 minutes; after that a new code is needed
+
+
+def _otp_hash(user: User, code: str) -> str:
+    # Codes repeat across users; binding the hash to the user keeps token_hash unique.
+    return hash_token(f"otp:{user.id}:{code}")
+
+
+def _issue_otp(db: Session, user: User) -> str:
+    """A fresh 6-digit code. Any earlier unused code stops working."""
+    now = utcnow()
+    for old in db.scalars(select(EmailToken).where(EmailToken.user_id == user.id, EmailToken.purpose == "verify_otp",
+                                                   EmailToken.used_at.is_(None))):
+        old.used_at = now
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(EmailToken(user_id=user.id, purpose="verify_otp", token_hash=_otp_hash(user, code), expires_at=now + OTP_TTL))
+    return code
+
+
 def _send_verification(db: Session, user: User) -> None:
+    """One email with a 6-digit code (entered in the app's popup) and a link (works from any device)."""
+    code = _issue_otp(db, user)
     token = _issue_email_token(db, user, "verify_email", timedelta(hours=48))
     link = f"{get_settings().app_url}/verify-email?token={token}"
-    send_email(user.email, "Verify your Rover email",
-               f"Confirm your email address to start deploying on Rover:\n\n{link}\n\nThis link expires in 48 hours.")
+    minutes = int(OTP_TTL.total_seconds() // 60)
+    send_email(user.email, f"{code} is your Rover verification code",
+               f"Your Rover verification code is:\n\n    {code}\n\n"
+               f"Enter it in the Rover window that asked for it. It expires in {minutes} minutes.\n\n"
+               f"Or confirm with this link (valid for 48 hours):\n{link}\n\n"
+               "If you didn't create a Rover account, you can ignore this email.")
 
 
 def _slugify(text: str) -> str:
@@ -191,9 +220,39 @@ def verify_email(body: TokenIn, db: Session = Depends(get_db)):
 @router.post("/resend-verification", status_code=202, dependencies=[Depends(limit_auth)])
 def resend_verification(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.email_verified_at is None:
+        last = db.scalar(select(EmailToken.created_at).where(EmailToken.user_id == user.id,
+                                                             EmailToken.purpose == "verify_otp")
+                         .order_by(EmailToken.created_at.desc()).limit(1))
+        if last is not None:
+            last = last if last.tzinfo else last.replace(tzinfo=utcnow().tzinfo)
+            wait = int((last + OTP_RESEND_AFTER - utcnow()).total_seconds())
+            if wait > 0:
+                raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Please wait {wait}s before requesting a new code")
         _send_verification(db, user)
         db.commit()
-    return {"status": "sent"}
+    return {"status": "sent", "resend_after_seconds": int(OTP_RESEND_AFTER.total_seconds())}
+
+
+@router.post("/verify-otp", response_model=MeOut, dependencies=[Depends(limit_auth)])
+def verify_otp(body: OtpIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Verify the signed-in user's email with the 6-digit code from the verification email."""
+    if user.email_verified_at is not None:
+        return me_out(db, user)
+    if not hit(f"otp:{user.id}", OTP_MAX_ATTEMPTS, 900):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new code and try again.")
+    row = db.scalar(select(EmailToken).where(EmailToken.token_hash == _otp_hash(user, body.code),
+                                             EmailToken.purpose == "verify_otp", EmailToken.user_id == user.id))
+    now = utcnow()
+    if row is None or row.used_at is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the latest email and try again.")
+    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=now.tzinfo)
+    if expires <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Request a new one.")
+    row.used_at = now
+    user.email_verified_at = now
+    audit(db, "user.email_verified", actor_id=user.id, via="otp")
+    db.commit()
+    return me_out(db, user)
 
 
 @router.post("/forgot-password", status_code=202, dependencies=[Depends(limit_auth)])
@@ -274,7 +333,11 @@ def oauth_callback(provider: str, request: Request, code: str | None = None, sta
     else:
         try:
             ident = oauth.EXCHANGE[provider](code, saved["v"])
+        except oauth.OAuthUnverifiedEmail as exc:
+            log.info("oauth %s refused: %s", provider, exc)
+            resp = _login_redirect("oauth_unverified")
         except (oauth.OAuthError, httpx.HTTPError, KeyError, ValueError) as exc:
+            # Provider/config problems (e.g. a wrong client secret) land here, not on the user.
             log.warning("oauth %s failed: %s", provider, exc)
             resp = _login_redirect("oauth_failed")
         else:

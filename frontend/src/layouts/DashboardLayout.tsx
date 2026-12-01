@@ -27,6 +27,7 @@ import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav'
 import { VStack } from '@astryxdesign/core/VStack'
 import { useOrgId, useSession } from '../app/session'
 import { isSigningOut } from '../app/sessionNotice'
+import { OtpDialog } from '../features/auth/OtpDialog'
 import { useThemeMode, type ThemeMode } from '../app/themeMode'
 import { useIsNarrow } from '../hooks/useIsNarrow'
 import { ConsentBanner } from '../features/consent'
@@ -306,14 +307,17 @@ function DashboardTopNav() {
 
 function VerifyBanner() {
   const { me } = useSession()
-  const resend = useMutation({ mutationFn: () => post('/api/auth/resend-verification') })
+  const [open, setOpen] = useState(false)
   if (!me || me.user.email_verified) return null
   return (
-    <Banner status="warning" container="section" title="Verify your email to start deploying"
-      description={resend.isSuccess ? `We sent a new link to ${me.user.email}.` :
-        `Rover only builds and runs code for verified accounts. Check ${me.user.email} for the link.`}
-      endContent={<Button label="Resend email" size="sm" isLoading={resend.isPending} isDisabled={resend.isSuccess}
-        onClick={() => resend.mutate()} />} />
+    <>
+      <Banner status="warning" container="section" title="Verify your email to start deploying"
+        description={`Rover only builds and runs code for verified accounts. Enter the code we sent to ${me.user.email}.`}
+        endContent={<Button label="Enter code" size="sm" variant="primary" onClick={() => setOpen(true)} />} />
+      {open ? (
+        <OtpDialog isOpen email={me.user.email} sendOnOpen onVerified={() => setOpen(false)} onClose={() => setOpen(false)} />
+      ) : null}
+    </>
   )
 }
 

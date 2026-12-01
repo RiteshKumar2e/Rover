@@ -44,6 +44,10 @@ class TokenIn(BaseModel):
     token: str = Field(min_length=10, max_length=200)
 
 
+class OtpIn(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
 class EmailIn(AntiSpam):
     email: EmailStr
 

@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
@@ -175,3 +177,56 @@ def test_api_timestamps_are_timezone_aware(client):
     assert me["user"]["created_at"].endswith(("+00:00", "Z"))
     activity = client.get(f"/api/orgs/{me['organizations'][0]['id']}/overview").json()["recent_activity"]
     assert all(a["created_at"].endswith(("+00:00", "Z")) for a in activity)
+
+
+def _latest_code() -> str:
+    from app.services import email as email_svc
+    return email_svc.OUTBOX[-1]["Subject"].split()[0]
+
+
+def test_email_otp_verifies_signed_in_user(client):
+    register(client, verify=False)
+    code = _latest_code()
+    assert len(code) == 6 and code.isdigit()
+    assert client.get("/api/auth/me").json()["user"]["email_verified"] is False
+    wrong = "000000" if code != "000000" else "111111"
+    r = client.post("/api/auth/verify-otp", json={"code": wrong})
+    assert r.status_code == 400 and "isn't right" in r.json()["detail"]
+    assert client.post("/api/auth/verify-otp", json={"code": "12ab56"}).status_code == 422
+    r = client.post("/api/auth/verify-otp", json={"code": code})
+    assert r.status_code == 200 and r.json()["user"]["email_verified"] is True
+    assert client.post("/api/auth/verify-otp", json={"code": code}).status_code == 200  # already verified: no-op
+
+
+def test_email_otp_resend_cooldown_and_old_code_invalidated(client, monkeypatch):
+    from datetime import timedelta
+    from app.api.routes import auth as auth_routes
+    register(client, verify=False)
+    first = _latest_code()
+    r = client.post("/api/auth/resend-verification")
+    assert r.status_code == 429 and "wait" in r.json()["detail"]
+    monkeypatch.setattr(auth_routes, "OTP_RESEND_AFTER", timedelta(seconds=0))
+    assert client.post("/api/auth/resend-verification").status_code == 202
+    second = _latest_code()
+    if second != first:
+        assert client.post("/api/auth/verify-otp", json={"code": first}).status_code == 400
+    assert client.post("/api/auth/verify-otp", json={"code": second}).status_code == 200
+
+
+def test_email_otp_expires_and_limits_attempts(client):
+    from app.models import EmailToken
+    register(client, verify=False)
+    code = _latest_code()
+    with SessionLocal() as db:
+        row = db.query(EmailToken).filter_by(purpose="verify_otp").one()
+        row.expires_at = row.expires_at - timedelta(minutes=11)
+        db.commit()
+    assert "expired" in client.post("/api/auth/verify-otp", json={"code": code}).json()["detail"]
+    for _ in range(4):
+        client.post("/api/auth/verify-otp", json={"code": "999999" if code != "999999" else "888888"})
+    r = client.post("/api/auth/verify-otp", json={"code": code})
+    assert r.status_code == 429
+
+
+def test_otp_requires_sign_in(client):
+    assert client.post("/api/auth/verify-otp", json={"code": "123456"}).status_code == 401

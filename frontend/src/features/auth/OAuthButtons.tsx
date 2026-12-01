@@ -34,7 +34,8 @@ export const OAUTH_ERRORS: Record<string, string> = {
   oauth_cancelled: 'Sign-in was cancelled.',
   not_invited: 'Rover is in private beta and this account is not on the invite list. Ask the operator for an invite.',
   oauth_state: 'The sign-in link expired or was opened in another browser. Please try again.',
-  oauth_failed: 'We couldn’t complete sign-in with that provider. Make sure your account has a verified email and try again.',
+  oauth_unverified: 'That account’s email address isn’t verified with the provider. Verify it there, or sign up with email and password.',
+  oauth_failed: 'We couldn’t complete sign-in with that provider. Please try again in a moment, or use email and password.',
 }
 
 /** Real OAuth redirects; buttons are disabled (with a reason) when a provider isn't configured. */
