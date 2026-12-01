@@ -1,9 +1,8 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Circle, Eye, EyeOff } from 'lucide-react'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
-import { InputGroup } from '@astryxdesign/core/InputGroup'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
@@ -49,32 +48,57 @@ export function PasswordInput({ label, value, onChange, autoComplete = 'current-
     })
   }
   const action = visible ? `Hide ${noun}` : `Show ${noun}`
+  // The eye sits inside the input's own box. TextInput has no end slot, so the toggle is overlaid on the
+  // <input> (measured, so labels/descriptions/errors above or below never shift it) and the input is padded.
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null)
+  useLayoutEffect(() => {
+    const root = wrapper.current
+    const input = root?.querySelector('input')
+    if (!root || !input) return
+    input.style.paddingRight = '44px'
+    const measure = () => {
+      const r = root.getBoundingClientRect()
+      const i = input.getBoundingClientRect()
+      setBox({ top: i.top - r.top, height: i.height })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(root)
+    ro.observe(input)
+    return () => ro.disconnect()
+  }, [])
   return (
-    <VStack ref={wrapper} width={width}>
-      <InputGroup label={label} isLabelHidden={isLabelHidden} description={description} status={status}
-        isRequired={isRequired}>
-        <TextInput
-          label={label}
-          isLabelHidden
-          type={visible ? 'text' : 'password'}
-          value={value}
-          onChange={onChange}
-          autoComplete={autoComplete}
-          htmlName={htmlName}
-          placeholder={placeholder}
-          autoCapitalize="none"
-          hasAutoCorrect={false}
-          hasSpellCheck={false}
-        />
-        <IconButton
-          type="button"
-          variant="secondary"
-          label={action}
-          tooltip={action}
-          icon={<Icon icon={visible ? EyeOff : Eye} />}
-          onClick={toggle}
-        />
-      </InputGroup>
+    <VStack ref={wrapper} width={width} style={{ position: 'relative' }}>
+      <TextInput
+        label={label}
+        isLabelHidden={isLabelHidden}
+        description={description}
+        status={status}
+        isRequired={isRequired}
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={onChange}
+        autoComplete={autoComplete}
+        htmlName={htmlName}
+        placeholder={placeholder}
+        width="100%"
+        autoCapitalize="none"
+        hasAutoCorrect={false}
+        hasSpellCheck={false}
+      />
+      {box ? (
+        <HStack vAlign="center" style={{ position: 'absolute', right: 4, top: box.top, height: box.height }}>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            label={action}
+            tooltip={action}
+            icon={<Icon icon={visible ? EyeOff : Eye} />}
+            onClick={toggle}
+          />
+        </HStack>
+      ) : null}
     </VStack>
   )
 }

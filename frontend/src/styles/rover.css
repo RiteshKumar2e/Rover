@@ -765,3 +765,6 @@ html {
 .credit:hover { transform: translateY(-2px); border-color: var(--rv-ink-3); box-shadow: 0 8px 16px -10px rgba(21, 22, 26, 0.35); }
 .credit:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .credit { transition: none; } .credit:hover { transform: none; } }
+
+/* Password fields carry Rover's own show/hide toggle; hide Edge's built-in reveal so there's only one eye. */
+input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display: none; }

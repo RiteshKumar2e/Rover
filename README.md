@@ -1,30 +1,103 @@
+<div align="center">
+
 # Rover
 
-**Build. Deploy. Run.** Rover is a self-hosted developer platform in the style of Render: connect a Git
-repository, and Rover inspects it, builds it in an isolated build step, runs it in a hardened container,
-routes traffic to it and shows live logs, events, metrics and deploy history.
+### Build. Deploy. Run.
 
-> **Current stage: private beta on a single Windows laptop.** Rover runs on Docker Desktop, stores data in
-> Turso and is reached through temporary Cloudflare Quick Tunnel URLs. It costs ₹0 and needs no domain
-> or credit card. It is **not** production cloud hosting: there is no redundancy, URLs change when tunnels
-> restart, and customer code runs on your machine. Only invite people and repositories you trust.
+**A self-hosted developer platform for deploying applications straight from Git.**
+
+Connect a repository and Rover inspects it, builds it in isolation, runs it in a hardened container,
+routes traffic to it, and gives you live logs, events, metrics and deploy history, all from one dashboard.
+
+![Stage](https://img.shields.io/badge/stage-private%20beta-orange)
+![Platform](https://img.shields.io/badge/platform-Windows%2011%20%2B%20WSL2-0078D6)
+![Backend](https://img.shields.io/badge/backend-FastAPI-009688)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-3178C6)
+![Database](https://img.shields.io/badge/database-Turso%20(libSQL)-4FF8D2)
+![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-success)
+
+[Quick start](#quick-start) · [Architecture](#1-architecture) · [Deploy a repository](#9-deploying-a-repository) · [Security](#13-security-model) · [Troubleshooting](#12-troubleshooting)
+
+</div>
 
 ---
 
-## Contents
+> [!IMPORTANT]
+> **Rover is in private beta and runs on a single Windows laptop.**
+> It uses Docker Desktop for compute, Turso for data, and Cloudflare Quick Tunnels for public access.
+> It costs nothing to run and needs no domain or credit card.
+>
+> It is **not** production cloud hosting. There is no redundancy, public URLs change when tunnels restart,
+> and customer code executes on your machine. **Invite only people and repositories you trust.**
+
+---
+
+## Highlights
+
+| | |
+|---|---|
+| **Git-native deploys** | Deploy from a GitHub repository (with auto-deploy on push) or any public Git URL |
+| **Automatic build detection** | Detects runtime, package manager, root folder, and build/start commands, and shows the evidence for each suggestion |
+| **Isolated, reproducible builds** | Images are built with BuildKit; build-time secrets never land in image layers |
+| **Hardened runtime** | Non-root, read-only filesystem, dropped capabilities, resource limits and a dedicated network per service |
+| **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
+| **Full observability** | Live build, deploy and runtime logs, an audit trail of events, deploy history and container metrics |
+| **Rollbacks and redeploys** | Redeploy, roll back or cancel any deploy from its history |
+| **Encrypted configuration** | Environment variables encrypted at rest with Fernet; `.env` import and bulk edit |
+| **Separated control plane** | The API never runs customer code and has no Docker access |
+
+## Supported runtimes
+
+| Runtime | Build tooling |
+|---|---|
+| **Node.js** | npm, pnpm, yarn, bun |
+| **Python** | pip, uv, poetry, pipenv (FastAPI, Flask and Django auto-detected) |
+| **Go** | Native toolchain |
+| **Rust** | Cargo |
+| **Java** | Maven, Gradle |
+| **Docker** | Your own `Dockerfile` |
+| **Static sites** | Built, then served by nginx |
+
+Ruby, PHP and other runtimes are detected but require a `Dockerfile`.
+
+---
+
+## Quick start
+
+For readers who already have Docker Desktop and a Turso database ready:
+
+```powershell
+# 1. Configure
+Copy-Item backend\.env.example  backend\.env
+Copy-Item frontend\.env.example frontend\.env
+notepad backend\.env                       # add Turso URL/token and secrets (see section 5)
+
+# 2. Start the platform
+powershell -ExecutionPolicy Bypass -File scripts\start-rover.ps1
+
+# 3. (Optional) Expose it publicly
+powershell -ExecutionPolicy Bypass -File scripts\start-tunnel.ps1 -UpdateEnv
+```
+
+Then open **http://localhost:8080**. Full setup instructions follow below.
+
+---
+
+## Table of contents
+
 1. [Architecture](#1-architecture)
 2. [Prerequisites](#2-prerequisites)
 3. [Docker Desktop and WSL2](#3-docker-desktop-and-wsl2)
 4. [Turso database](#4-turso-database)
-5. [Configure Rover](#5-configure-rover)
-6. [GitHub App and sign-in](#6-github-app-and-sign-in)
-7. [Start Rover](#7-start-rover)
-8. [Public access with Cloudflare Quick Tunnel](#8-public-access-with-cloudflare-quick-tunnel)
-9. [Deploy a repository](#9-deploy-a-repository)
-10. [Logs, restart and stop](#10-logs-restart-and-stop)
+5. [Configuration](#5-configuration)
+6. [GitHub integration and sign-in](#6-github-integration-and-sign-in)
+7. [Starting Rover](#7-starting-rover)
+8. [Public access](#8-public-access)
+9. [Deploying a repository](#9-deploying-a-repository)
+10. [Operating services](#10-operating-services)
 11. [Private beta controls](#11-private-beta-controls)
 12. [Troubleshooting](#12-troubleshooting)
-13. [Security limitations](#13-security-limitations)
+13. [Security model](#13-security-model)
 14. [Backup and recovery](#14-backup-and-recovery)
 15. [Development](#15-development)
 16. [Repository layout](#16-repository-layout)
@@ -44,101 +117,127 @@ routes traffic to it and shows live logs, events, metrics and deploy history.
                                                                                                └─ BuildKit builds
 ```
 
-| Component | What it does | Runs as |
+### Components
+
+| Component | Responsibility | Runs as |
 |---|---|---|
-| **frontend** | React + TypeScript + Vite app, served by nginx; proxies `/api` to the API (same origin, so cookies work) | container, `127.0.0.1:8080` |
-| **api** | FastAPI control plane: auth, GitHub, projects, services, deploy records. Never runs customer code and has no Docker access | container |
-| **worker** | Deployment worker: clones, detects, builds with BuildKit, starts containers, health-checks, routes, collects logs and metrics. The only component with Docker access | container |
-| **redis** | Build queue and worker heartbeats. Password-protected; bound to `127.0.0.1` | container |
-| **traefik** | Gateway for deployed services; routes by host name, only after a health check passes | container |
-| **cloudflared** | Temporary public URL for the Rover app (optional `tunnel` profile) | container |
-| **Turso** | Every record: users, workspaces, projects, services, deployments, events, env-var metadata | hosted, free tier |
+| **frontend** | React + TypeScript + Vite app served by nginx. Proxies `/api` to the API on the same origin so session cookies work | Container on `127.0.0.1:8080` |
+| **api** | FastAPI control plane: authentication, GitHub integration, projects, services and deploy records. Never runs customer code and has no Docker access | Container |
+| **worker** | Deployment engine: clones, detects, builds with BuildKit, starts containers, health-checks, routes, and collects logs and metrics. **The only component with Docker access** | Container |
+| **redis** | Build queue and worker heartbeats. Password-protected and bound to `127.0.0.1` | Container |
+| **traefik** | Gateway for deployed services. Routes by host name, only after a health check passes | Container |
+| **cloudflared** | Temporary public URL for the Rover app (optional `tunnel` profile) | Container |
+| **Turso** | System of record: users, workspaces, projects, services, deployments, events and env-var metadata | Hosted (free tier) |
 
-The deploy pipeline is: repository validation → source checkout → build detection → isolated image build
-→ image start → health check → gateway route → public URL → logs and status. A failed step stops the
-deploy with the reason; the previous live version keeps serving.
+### Deploy pipeline
 
-More detail: [docs/architecture.md](docs/architecture.md), [docs/security.md](docs/security.md),
-[docs/database.md](docs/database.md), [docs/build-configuration.md](docs/build-configuration.md),
-[docs/regions.md](docs/regions.md).
+```
+Repository validation → Source checkout → Build detection → Isolated image build
+   → Image start → Health check → Gateway route → Public URL → Logs and status
+```
+
+Every step is recorded. If a step fails, the deploy stops with a clear reason and **the previous live
+version keeps serving traffic**.
+
+Further reading: [Architecture](docs/architecture.md) · [Security](docs/security.md) ·
+[Database](docs/database.md) · [Build configuration](docs/build-configuration.md) · [Regions](docs/regions.md)
+
+---
 
 ## 2. Prerequisites
 
-| Need | Notes |
+| Requirement | Notes |
 |---|---|
-| Windows 11 with WSL2 | Virtualisation enabled in BIOS |
-| Docker Desktop | WSL2 backend; about 6 GB of the 12 GB RAM is enough for Rover plus a few small services |
-| A Turso account | Free tier; sign up with GitHub at https://turso.tech, no card needed |
-| Git, PowerShell 5.1+ | Built into Windows 11 / Git for Windows |
-| Optional: a GitHub account | For private repositories, auto-deploy on push and "Sign in with GitHub" |
+| **Windows 11 with WSL2** | Virtualisation must be enabled in BIOS |
+| **Docker Desktop** | WSL2 backend. About 6 GB of a 12 GB machine is enough for Rover plus a few small services |
+| **Turso account** | Free tier. Sign up with GitHub at [turso.tech](https://turso.tech); no card needed |
+| **Git and PowerShell 5.1+** | Included with Windows 11 / Git for Windows |
+| **GitHub account** *(optional)* | Needed for private repositories, auto-deploy on push and "Sign in with GitHub" |
 
-No domain, credit card or paid cloud resources are needed.
+No domain, credit card or paid cloud resources are required.
+
+---
 
 ## 3. Docker Desktop and WSL2
 
-1. Install Docker Desktop and choose **Use WSL 2 based engine** (Settings → General).
-2. Keep the data on a drive with space: Settings → Resources → Advanced → *Disk image location*
+1. Install Docker Desktop and enable **Use WSL 2 based engine** (*Settings → General*).
+2. Store Docker data on a drive with enough space: *Settings → Resources → Advanced → Disk image location*
    (for example `D:\DockerDesktopWSL`).
-3. Optional, limit WSL2 memory so Windows stays responsive. Create `%UserProfile%\.wslconfig`:
+3. *(Optional)* Cap WSL2 memory so Windows stays responsive. Create `%UserProfile%\.wslconfig`:
+
    ```ini
    [wsl2]
    memory=6GB
    processors=4
    ```
-   Then run `wsl --shutdown` in PowerShell and start Docker Desktop again.
-4. Check it works:
+
+   Apply it with `wsl --shutdown`, then start Docker Desktop again.
+4. Verify the installation:
+
    ```powershell
    docker version
    docker run --rm hello-world
    ```
 
+---
+
 ## 4. Turso database
 
-Rover stores everything in Turso and **refuses to start without it**; there is no local database fallback.
+Rover stores all of its state in Turso and **will not start without it**. There is no local database fallback.
 
-1. Install the Turso CLI inside WSL (`wsl` in PowerShell), or use the web dashboard:
+1. Install the Turso CLI inside WSL (run `wsl` from PowerShell), or use the web dashboard:
+
    ```bash
    curl -sSfL https://get.tur.so/install.sh | bash
    turso auth login
    turso db create rover
    turso db show rover --url          # libsql://rover-<you>.turso.io
-   turso db tokens create rover       # long token
+   turso db tokens create rover       # long-lived auth token
    ```
-2. Put the URL and token in `backend\.env` (next section).
-3. Create the tables (once, and after every update):
+
+2. Add the URL and token to `backend\.env` (see [Configuration](#5-configuration)).
+3. Apply the schema once, and again after every update:
+
    ```powershell
    cd backend
    .venv\Scripts\python -m alembic upgrade head
    ```
-   The API container also runs `alembic upgrade head` when it starts.
 
-## 5. Configure Rover
+   > The API container also runs `alembic upgrade head` automatically on startup.
 
-Settings live in two files, never committed:
+---
 
-| File | Contains | Visible to browsers? |
+## 5. Configuration
+
+Configuration lives in two files. **Neither is ever committed.**
+
+| File | Contents | Exposed to browsers? |
 |---|---|---|
-| `backend\.env` | Turso URL and token, secrets, GitHub App, Redis password, beta controls | No |
-| `frontend\.env` | Public `VITE_*` values only (site URL, contact e-mail, Turnstile site key) | Yes, baked into the app |
+| `backend\.env` | Turso URL and token, secrets, GitHub App, Redis password, beta controls | **No** |
+| `frontend\.env` | Public `VITE_*` values only (site URL, contact e-mail, Turnstile site key) | **Yes**, baked into the build |
 
-Start from the examples and fill them in:
+Create both from the provided examples:
+
 ```powershell
-Copy-Item backend\.env.example backend\.env
+Copy-Item backend\.env.example  backend\.env
 Copy-Item frontend\.env.example frontend\.env
 notepad backend\.env
 ```
 
 Generate secrets in PowerShell:
+
 ```powershell
 # ROVER_SECRET_KEY and REDIS_PASSWORD
 python -c "import secrets; print(secrets.token_urlsafe(32))"
+
 # ROVER_ENCRYPTION_KEY (encrypts environment variables and tokens at rest)
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Required in `backend\.env`:
+### Required settings (`backend\.env`)
+
 ```ini
-DATABASE_URL=libsql://rover-<you>.turso.io      # TURSO_DATABASE_URL is accepted too
+DATABASE_URL=libsql://rover-<you>.turso.io      # TURSO_DATABASE_URL is also accepted
 TURSO_AUTH_TOKEN=<token>
 ROVER_SECRET_KEY=<random>
 ROVER_ENCRYPTION_KEY=<fernet key>
@@ -146,7 +245,10 @@ REDIS_PASSWORD=<random>
 REDIS_URL=redis://:<same password>@localhost:6379/0
 ```
 
-Recommended for the beta (see [section 11](#11-private-beta-controls)):
+### Recommended for the private beta
+
+See [Private beta controls](#11-private-beta-controls) for details.
+
 ```ini
 TRUSTED_REPOS=<your-github-username>
 SIGNUP_ALLOWLIST=you@example.com,friend@example.com
@@ -154,194 +256,233 @@ SERVICE_TUNNELS=true
 MAX_CONCURRENT_BUILDS=1
 ```
 
-## 6. GitHub App and sign-in
+---
 
-Rover uses two **different** GitHub registrations. Don't mix up their IDs:
+## 6. GitHub integration and sign-in
 
-| | GitHub **OAuth app** | GitHub **App** |
+Rover uses **two separate GitHub registrations**. Keep their IDs apart:
+
+| | GitHub **OAuth App** | GitHub **App** |
 |---|---|---|
-| Purpose | "Sign in with GitHub" | Repository access, auto-deploy on push, commit statuses |
-| Settings | `GITHUB_CLIENT_ID` (starts `Ov23…`), `GITHUB_CLIENT_SECRET` | `GITHUB_APP_ID` (number), `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` |
-| Callback | `<APP_URL>/api/auth/oauth/github/callback` | Setup URL `<APP_URL>/api/github/setup`, webhook `<APP_URL>/api/github/webhook` |
+| **Purpose** | "Sign in with GitHub" | Repository access, auto-deploy on push, commit statuses |
+| **Settings** | `GITHUB_CLIENT_ID` (starts with `Ov23…`), `GITHUB_CLIENT_SECRET` | `GITHUB_APP_ID` (numeric), `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` |
+| **URLs** | Callback: `<APP_URL>/api/auth/oauth/github/callback` | Setup: `<APP_URL>/api/github/setup`<br>Webhook: `<APP_URL>/api/github/webhook` |
 
-GitHub App permissions: **Contents: read**, **Metadata: read**, **Commit statuses: read & write**.
-Events: **Push**, **Installation**. After installing it, open **Integrations** in Rover to confirm that the
-account shows as *Connected*. If something is missing, that page lists the exact setting.
+**GitHub App permissions:** Contents (read), Metadata (read), Commit statuses (read & write).
+**Subscribed events:** Push, Installation.
 
-Public repositories also work **without** the GitHub App: choose *Public Git URL* when creating a service.
+After installing the app, open **Integrations** in Rover and confirm the account shows as *Connected*.
+If anything is misconfigured, that page names the exact setting to fix.
 
-Because Quick Tunnel URLs change, the GitHub callback, setup and webhook URLs must be updated whenever the
-tunnel URL changes. `scripts\start-tunnel.ps1` prints the exact values to paste.
+> [!TIP]
+> Public repositories work **without** the GitHub App. Choose *Public Git URL* when creating a service.
 
-## 7. Start Rover
+> [!NOTE]
+> Quick Tunnel URLs change on every restart, so the GitHub callback, setup and webhook URLs must be
+> updated each time. `scripts\start-tunnel.ps1` prints the exact values to paste.
+
+---
+
+## 7. Starting Rover
 
 ```powershell
 cd D:\Desktop\Rover
 powershell -ExecutionPolicy Bypass -File scripts\start-rover.ps1
 ```
 
-The script:
-- starts Docker Desktop if needed
-- checks `backend\.env`
-- builds and starts redis, api, worker, traefik and frontend
-- waits until each one is healthy
+The startup script:
 
-Open **http://localhost:8080**.
+- starts Docker Desktop if it isn't running
+- validates `backend\.env`
+- builds and starts `redis`, `api`, `worker`, `traefik` and `frontend`
+- waits until every component reports healthy
+
+Then open **http://localhost:8080**.
+
+### Operational scripts
 
 | Command | Purpose |
 |---|---|
 | `scripts\start-rover.ps1 -NoBuild` | Start without rebuilding images (faster) |
-| `scripts\check-rover.ps1` | Check Docker, containers, API, Turso, Redis, worker heartbeat, tunnels and deployed apps |
-| `scripts\stop-rover.ps1` | Stop the platform (data is kept) |
+| `scripts\check-rover.ps1` | Health check across Docker, containers, API, Turso, Redis, worker heartbeat, tunnels and deployed apps |
+| `scripts\stop-rover.ps1` | Stop the platform (data is preserved) |
 | `scripts\stop-rover.ps1 -IncludeApps` | Also stop deployed services and their tunnels |
 
-Inside Rover, **Infrastructure** shows the same live status: Turso latency and schema version, queue,
-worker, Docker engine, memory available to Docker, running containers, active builds and tunnel URL.
+The **Infrastructure** page inside Rover shows the same live status: Turso latency and schema version,
+queue depth, worker, Docker engine, memory available to Docker, running containers, active builds and
+tunnel URL.
 
-## 8. Public access with Cloudflare Quick Tunnel
+---
+
+## 8. Public access
+
+### Temporary URL (Cloudflare Quick Tunnel)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start-tunnel.ps1 -UpdateEnv
 ```
 
-- Starts `cloudflared` and prints a URL like `https://random-words.trycloudflare.com`. It also checks that
-  the URL reaches the Rover API.
-- `-UpdateEnv` writes the URL to `APP_URL`, so e-mail links and sign-in redirects use it, and restarts the
-  API and worker.
-- Prints the GitHub and Google callback URLs to update.
+This command:
 
-**Know the limits:**
-- The URL is **temporary**. It changes whenever the tunnel restarts (reboot, Docker restart,
-  `start-tunnel.ps1 -Restart`). Share it again after a change.
-- Quick Tunnels have no uptime guarantee and are meant for testing.
-- When the laptop sleeps or shuts down, Rover and every deployed service are offline.
+- starts `cloudflared`, prints a URL such as `https://random-words.trycloudflare.com`, and verifies it reaches the Rover API
+- with `-UpdateEnv`, writes the URL to `APP_URL` (used for e-mail links and sign-in redirects) and restarts the API and worker
+- prints the GitHub and Google callback URLs you need to update
 
-For a permanent hostname, Rover ships a named-tunnel overlay for **riteshkr.xyz**: `rover.`, `app.` and
-`api.riteshkr.xyz` for the platform, and `<service>.riteshkr.xyz` for each deployed service. Setup (DNS cleanup,
-tunnel token, public hostnames, OAuth callbacks), commands, tests and troubleshooting are in
-[docs/CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md). In short:
+> [!WARNING]
+> **Quick Tunnel limitations**
+> - The URL is **temporary** and changes whenever the tunnel restarts (reboot, Docker restart,
+>   `start-tunnel.ps1 -Restart`). Share the new URL after each change.
+> - Quick Tunnels carry no uptime guarantee and are intended for testing.
+> - When the laptop sleeps or shuts down, Rover and every deployed service go offline.
+
+### Permanent hostname (named tunnel)
+
+Rover ships a named-tunnel overlay for **riteshkr.xyz**:
+
+- `rover.`, `app.` and `api.riteshkr.xyz` for the platform
+- `<service>.riteshkr.xyz` for each deployed service
+
+Full setup (DNS cleanup, tunnel token, public hostnames, OAuth callbacks), commands, tests and
+troubleshooting are in [docs/CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md). In short:
 
 ```powershell
 # after adding CLOUDFLARE_TUNNEL_TOKEN to backend/.env
 docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml up -d --build
 ```
 
-## 9. Deploy a repository
+---
 
-1. Sign in, then **Services → New service**.
-2. Choose **Web service** (a server listening on `$PORT`) or **Static site** (build output served by Rover).
-3. Pick the GitHub repository and branch, or paste a public Git URL.
-4. Rover inspects the repository and suggests the root folder, runtime, package manager, and build and
-   start commands, showing the evidence for each. Change anything you need; your changes are kept.
-5. Add environment variables. Paste a `.env` with **Import .env** or **Bulk edit**. Secrets are encrypted
-   and never shown again.
-6. Review, then **Create and deploy**. The page follows the build live.
+## 9. Deploying a repository
 
-When it is live, the service page shows its public URL. With `SERVICE_TUNNELS=true` this is a temporary
-`trycloudflare.com` address, labelled as such.
+1. Sign in and go to **Services → New service**.
+2. Choose a service type:
+   - **Web service**: a server listening on `$PORT`
+   - **Static site**: build output served by Rover
+3. Select a GitHub repository and branch, or paste a public Git URL.
+4. Rover inspects the repository and proposes the root folder, runtime, package manager, and build and
+   start commands, **with the evidence for each suggestion**. Override anything; your changes are kept.
+5. Add environment variables, or paste a `.env` file using **Import .env** or **Bulk edit**.
+   Secret values are encrypted and never displayed again.
+6. Review and click **Create and deploy**. The page streams the build live.
 
-Supported runtimes:
+Once live, the service page shows its public URL. With `SERVICE_TUNNELS=true`, this is a temporary
+`trycloudflare.com` address and is labelled as such.
 
-| Runtime | How it is built |
+> [!IMPORTANT]
+> Your application **must listen on `0.0.0.0:$PORT`**. Frontend dev-server ports (such as Vite's 5173)
+> are never used in deployment.
+
+---
+
+## 10. Operating services
+
+### Service dashboard
+
+| Tab | What it shows |
 |---|---|
-| Node.js | npm, pnpm, yarn or bun |
-| Python | pip, uv, poetry or pipenv; FastAPI, Flask and Django detected |
-| Go, Rust, Java | Maven or Gradle |
-| Docker | Your `Dockerfile` |
-| Static sites | Served by nginx |
+| **Logs** | Build, Deploy and Runtime streams with search, level and time filters, pause/resume, copy and download |
+| **Events** | Every deploy step plus changes to settings, environment, domains, restarts and stops, with the user who made each one |
+| **Deploys** | History with commit, trigger, status and duration; open logs, redeploy, roll back or cancel |
+| **Metrics** | CPU, memory, network, restarts and health, sampled from the container every 30 seconds |
 
-Ruby, PHP and others are detected but need a Dockerfile. Your app must listen on `0.0.0.0:$PORT`. A
-frontend dev-server port such as Vite's 5173 is never used in deployment.
+**Actions:** *Restart*, *Stop*, *Start* (when stopped), and *Deploy* (builds the latest commit).
 
-## 10. Logs, restart and stop
+### From the command line
 
-On a service page:
-
-| Tab | Shows |
-|---|---|
-| **Logs** | Build, Deploy and Runtime streams, with search, level and time filters, pause/resume, copy and download |
-| **Events** | Every deploy step plus setting, environment, domain, restart and stop changes, with who made them |
-| **Deploys** | History with commit, trigger, status and duration; logs, redeploy, rollback and cancel |
-| **Metrics** | CPU, memory, network, restarts and health, sampled every 30 s from the container |
-
-**Actions → Restart / Stop**, and **Start** when stopped. **Deploy** builds the latest commit.
-
-From PowerShell:
 ```powershell
-docker compose --env-file backend\.env logs -f worker      # build/deploy activity
-docker compose --env-file backend\.env logs -f api
-docker ps --filter "name=rover-svc-"                        # deployed services
+docker compose --env-file backend\.env logs -f worker      # build and deploy activity
+docker compose --env-file backend\.env logs -f api         # control plane
+docker ps --filter "name=rover-svc-"                       # running deployed services
 ```
+
+---
 
 ## 11. Private beta controls
 
-Customer code runs on your laptop, so restrict who can use it:
+Because customer code runs on your laptop, access should be tightly restricted.
 
 | Setting | Effect |
 |---|---|
-| `TRUSTED_REPOS=owner,owner/repo` | Only these repositories can be built, checked when a service is created and on every deploy (including pushes). Others get a clear refusal |
-| `SIGNUP_ALLOWLIST=a@x.com,@team.org` | Only these e-mails or domains can create accounts, by password, GitHub or Google |
+| `TRUSTED_REPOS=owner,owner/repo` | Only these repositories can be built. Enforced at service creation and on every deploy, including push-triggered ones. Others receive a clear refusal |
+| `SIGNUP_ALLOWLIST=a@x.com,@team.org` | Only these e-mail addresses or domains can create accounts, whether by password, GitHub or Google |
 | `MAX_CONCURRENT_BUILDS=1` | One image build at a time; others wait in the queue |
-| `BUILD_TIMEOUT_SECONDS=1800` | Builds are stopped after this long |
+| `BUILD_TIMEOUT_SECONDS=1800` | Builds are terminated after this duration |
 | `SERVICE_TUNNELS=true` | Each live service gets its own temporary public URL |
 
-`start-rover.ps1` and the Infrastructure page warn while `TRUSTED_REPOS` or `SIGNUP_ALLOWLIST` is empty.
+`start-rover.ps1` and the Infrastructure page display a warning while `TRUSTED_REPOS` or
+`SIGNUP_ALLOWLIST` is empty.
+
+---
 
 ## 12. Troubleshooting
 
-| Symptom | Cause and fix |
+| Symptom | Cause and resolution |
 |---|---|
-| "No Rover worker is online in Local worker" | The worker or Redis is down, or the API has an old Redis password. Run `scripts\check-rover.ps1`; restart with `scripts\start-rover.ps1 -NoBuild` |
-| Startup fails: "DATABASE_URL must be a Turso URL" | `backend\.env` is wrong, **or** your terminal has an old `DATABASE_URL` / `ROVER_DISABLE_DOTENV`. Run `Remove-Item Env:DATABASE_URL, Env:ROVER_DISABLE_DOTENV -ErrorAction SilentlyContinue` |
-| "is not on this Rover installation's trusted repository list" | Add the owner to `TRUSTED_REPOS`, then `docker compose --env-file backend\.env up -d api worker` |
-| Tunnel prints no URL | Cloudflare rate-limits Quick Tunnels; wait a minute and run `start-tunnel.ps1 -Restart` |
-| Public URL stopped working | The tunnel restarted and has a new URL; run `start-tunnel.ps1` to print it. Service URLs update on the service page |
-| Deploy fails at the health check | The app must listen on `0.0.0.0:$PORT` and answer the health-check path (default `/`) |
-| Browser shows "Outdated Optimize Dep" in development | Vite rebuilt its dependency cache; hard-refresh (Ctrl+Shift+R) or restart `npm run dev -- --force` |
-| Sign in with GitHub fails after a tunnel restart | Update the OAuth callback URL printed by `start-tunnel.ps1` |
+| *"No Rover worker is online in Local worker"* | The worker or Redis is down, or the API holds an outdated Redis password. Run `scripts\check-rover.ps1`, then restart with `scripts\start-rover.ps1 -NoBuild` |
+| Startup fails with *"DATABASE_URL must be a Turso URL"* | `backend\.env` is incorrect, **or** your shell has a stale `DATABASE_URL` / `ROVER_DISABLE_DOTENV`. Clear them with `Remove-Item Env:DATABASE_URL, Env:ROVER_DISABLE_DOTENV -ErrorAction SilentlyContinue` |
+| *"is not on this Rover installation's trusted repository list"* | Add the owner to `TRUSTED_REPOS`, then run `docker compose --env-file backend\.env up -d api worker` |
+| Tunnel prints no URL | Cloudflare rate-limits Quick Tunnels. Wait a minute, then run `start-tunnel.ps1 -Restart` |
+| Public URL stopped working | The tunnel restarted with a new URL. Run `start-tunnel.ps1` to print it; service URLs update automatically on the service page |
+| Deploy fails at the health check | The app must listen on `0.0.0.0:$PORT` and respond on the health-check path (default `/`) |
+| *"Outdated Optimize Dep"* in development | Vite rebuilt its dependency cache. Hard-refresh (Ctrl+Shift+R) or restart with `npm run dev -- --force` |
+| "Sign in with GitHub" fails after a tunnel restart | Update the OAuth callback URL printed by `start-tunnel.ps1` |
 
-## 13. Security limitations
+---
 
-What is in place:
-- **Customer containers:**
-  - run as a non-root user
-  - read-only filesystem
-  - all Linux capabilities dropped, `no-new-privileges`
-  - memory, CPU, PID and file-handle limits
-  - log rotation
-  - their own Docker network per service
-  - never get the Docker socket and are never privileged
-- **Build environment variables** are passed as BuildKit secrets, never into image layers.
-- **The control plane is separate:** the API has no Docker access, and customer networks cannot reach the
-  API, Turso credentials or worker.
-- **Redis** requires a password and only listens on `127.0.0.1`.
-- **Secrets at rest:** environment-variable values are encrypted (Fernet); session tokens are stored hashed;
-  passwords use Argon2.
+## 13. Security model
 
-What is **not** in place, and why this is an invite-only beta:
-- **Containers share your laptop's kernel.** Docker isolation is not a security boundary for hostile code;
-  gVisor or microVMs would be needed. That is why `TRUSTED_REPOS` exists.
-- **Customer containers have normal internet access** and can reach services on your laptop through
-  Docker Desktop's `host.docker.internal`. Don't run other unprotected services on the host.
-- **No cloud metadata endpoint exists on a laptop,** but there is no egress firewall either.
-- **Quick Tunnel URLs are public:** anyone with a URL can reach that service.
-- **One machine:** no redundancy, backups of running services or uptime guarantee.
+### Controls in place
+
+**Customer containers**
+- Run as a non-root user with a read-only filesystem
+- All Linux capabilities dropped; `no-new-privileges` enforced
+- Memory, CPU, PID and file-handle limits
+- Log rotation
+- A dedicated Docker network per service
+- Never privileged and never given the Docker socket
+
+**Builds**
+- Build-time environment variables are passed as BuildKit secrets and never written into image layers
+
+**Control-plane isolation**
+- The API has no Docker access
+- Customer networks cannot reach the API, the worker or Turso credentials
+
+**Infrastructure and data**
+- Redis requires a password and listens only on `127.0.0.1`
+- Environment-variable values encrypted at rest (Fernet); session tokens stored hashed; passwords hashed with Argon2
+
+### Known limitations
+
+These are the reasons Rover is an invite-only beta:
+
+| Limitation | Implication |
+|---|---|
+| **Shared kernel** | Containers share the laptop's kernel. Docker isolation is not a security boundary against hostile code; gVisor or microVMs would be required. This is why `TRUSTED_REPOS` exists |
+| **Open egress** | Customer containers have normal internet access and can reach host services via Docker Desktop's `host.docker.internal`. Do not run other unprotected services on the host |
+| **No egress firewall** | There is no cloud metadata endpoint on a laptop, but outbound traffic is not filtered either |
+| **Public tunnel URLs** | Anyone who has a Quick Tunnel URL can reach that service |
+| **Single machine** | No redundancy, no backups of running services and no uptime guarantee |
+
+---
 
 ## 14. Backup and recovery
 
-- **Database:** Turso keeps point-in-time history on its free tier. Export a copy:
-  `turso db shell rover .dump > rover-backup.sql` (inside WSL). To copy into another Turso database:
-  [docs/database.md](docs/database.md#copy-data-between-turso-databases).
-- **Configuration:** back up `backend\.env` and `frontend\.env` somewhere private. They hold your secrets;
-  never commit them.
-- **Deployed services** are rebuilt from Git, so their images and containers can be recreated at any time
-  with **Deploy**.
-- **Lost Docker data** (reinstall or reset): run `scripts\start-rover.ps1`. Rover's data lives in Turso,
-  so only the images need rebuilding.
+| Asset | Strategy |
+|---|---|
+| **Database** | Turso keeps point-in-time history on the free tier. Export a copy from WSL with `turso db shell rover .dump > rover-backup.sql`. To copy into another Turso database, see [docs/database.md](docs/database.md#copy-data-between-turso-databases) |
+| **Configuration** | Back up `backend\.env` and `frontend\.env` to a private location. They contain secrets and must never be committed |
+| **Deployed services** | Rebuilt from Git; images and containers can be recreated at any time with **Deploy** |
+| **Lost Docker data** (reinstall or reset) | Run `scripts\start-rover.ps1`. All platform state lives in Turso, so only images need rebuilding |
+
+---
 
 ## 15. Development
 
-Run the UI and API outside Docker with hot reload, while Redis and the worker run in Docker:
+### Local development with hot reload
+
+Run the UI and API natively while Redis, the worker and Traefik run in Docker:
+
 ```powershell
 # API (Python 3.12, uv)
 cd backend
@@ -354,39 +495,62 @@ cd frontend
 npm install
 npm run dev                                   # http://localhost:5173, proxies /api to :8000
 
-# Redis + worker
+# Redis, worker and gateway
 docker compose --env-file backend\.env up -d redis worker traefik
 ```
 
-Tests (the backend suite uses a temporary database file it creates and deletes; it never touches Turso):
+### Test suite
+
+The backend suite creates and deletes a temporary database file and **never touches Turso**.
+
 ```powershell
+# Backend and deployment engine
 cd backend;  .venv\Scripts\python -m pytest tests ..\deployment-engine\tests
+
+# Frontend
 cd frontend; npm test; npm run typecheck; npm run lint; npm run build
+
+# Compose configuration
 docker compose --env-file backend\.env config --quiet
-python deployment-engine\scripts\smoke_runtimes.py           # real Docker builds of Go/Rust/Java samples
+
+# Real Docker builds of Go, Rust and Java samples
+python deployment-engine\scripts\smoke_runtimes.py
 ```
 
-End-to-end deploy check on a separate container stack that uses the same Turso database. It deletes its
-own test records afterwards:
+### End-to-end deploy check
+
+Runs on a separate container stack against the same Turso database and removes its own test records afterwards:
+
 ```powershell
 docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f infrastructure\compose\e2e.override.yml up -d
 backend\.venv\Scripts\python infrastructure\scripts\e2e_deploy.py
 docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f infrastructure\compose\e2e.override.yml down
 ```
 
+---
+
 ## 16. Repository layout
 
 ```
-frontend/              React + TypeScript + Vite app (Astryx design system)
-backend/               FastAPI API, SQLAlchemy models, Alembic migrations, ARQ worker
-deployment-engine/     Build detection, Dockerfile generation, container hardening, routing
-infrastructure/
-  docker/              Dockerfiles for api, worker, frontend
-  traefik/             Gateway configuration
-  compose/             Compose overrides (e2e stack)
-  scripts/             e2e deploy check
-  monitoring/          Optional Prometheus/Loki/Grafana (profile "monitoring")
-scripts/               start-rover.ps1, stop-rover.ps1, start-tunnel.ps1, check-rover.ps1
-docs/                  Architecture, security, database, build configuration, regions
-docker-compose.yml     The platform
+.
+├── frontend/               React + TypeScript + Vite app (Astryx design system)
+├── backend/                FastAPI API, SQLAlchemy models, Alembic migrations, ARQ worker
+├── deployment-engine/      Build detection, Dockerfile generation, container hardening, routing
+├── infrastructure/
+│   ├── docker/             Dockerfiles for api, worker and frontend
+│   ├── traefik/            Gateway configuration
+│   ├── compose/            Compose overrides (e2e stack)
+│   ├── scripts/            End-to-end deploy check
+│   └── monitoring/         Optional Prometheus / Loki / Grafana (profile "monitoring")
+├── scripts/                start-rover.ps1, stop-rover.ps1, start-tunnel.ps1, check-rover.ps1
+├── docs/                   Architecture, security, database, build configuration, regions
+└── docker-compose.yml      Platform definition
 ```
+
+---
+
+<div align="center">
+
+**Rover** · Self-hosted deploys, from Git to live in one click.
+
+</div>
