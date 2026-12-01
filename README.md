@@ -16,6 +16,8 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 ![Database](https://img.shields.io/badge/database-Turso%20(libSQL)-4FF8D2)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-success)
 
+**[rover.riteshkr.xyz](https://rover.riteshkr.xyz)** · [Dashboard](https://app.riteshkr.xyz) · [API docs](https://api.riteshkr.xyz/api/docs) · [API health](https://api.riteshkr.xyz/api/health)
+
 [Quick start](#quick-start) · [Architecture](#1-architecture) · [Deploy a repository](#9-deploying-a-repository) · [Security](#13-security-model) · [Troubleshooting](#12-troubleshooting)
 
 </div>
@@ -24,10 +26,11 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 
 > [!IMPORTANT]
 > **Rover is in private beta and runs on a single Windows laptop.**
-> It uses Docker Desktop for compute, Turso for data, and Cloudflare Quick Tunnels for public access.
-> It costs nothing to run and needs no domain or credit card.
+> It uses Docker Desktop for compute, Turso for data, and a named Cloudflare Tunnel for public access at
+> **[rover.riteshkr.xyz](https://rover.riteshkr.xyz)**; deployed services get `https://<service>.riteshkr.xyz`.
+> Without a domain it still runs on free Cloudflare Quick Tunnels (see [Public access](#8-public-access)).
 >
-> It is **not** production cloud hosting. There is no redundancy, public URLs change when tunnels restart,
+> It is **not** production cloud hosting. There is no redundancy, the site is offline whenever the laptop is,
 > and customer code executes on your machine. **Invite only people and repositories you trust.**
 
 ---
@@ -101,19 +104,21 @@ Then open **http://localhost:8080**. Full setup instructions follow below.
 14. [Backup and recovery](#14-backup-and-recovery)
 15. [Development](#15-development)
 16. [Repository layout](#16-repository-layout)
+17. [Author](#author)
 
 ---
 
 ## 1. Architecture
 
 ```
- Browser ──https──► Cloudflare Quick Tunnel ──► frontend (nginx: SPA + /api proxy) ──► api (FastAPI)
-                    *.trycloudflare.com          127.0.0.1:8080                         │
+ Browser ──https──► Cloudflare Tunnel ─────────► frontend (nginx: SPA + /api proxy) ──► api (FastAPI)
+                    rover.riteshkr.xyz           frontend:8080                          │
+                    app. / api.riteshkr.xyz                                             │
                                                                                          ├─► Turso (libSQL)  all data
                                                                                          └─► Redis           build queue
                                                                                                 │
- Visitors ──https──► per-service Quick Tunnel ──► traefik (gateway) ──► service container   worker ◄┘
-                     (one per live service)        Host-based routes      (hardened)          │  Docker Engine
+ Visitors ──https──► Cloudflare Tunnel ─────────► traefik (gateway) ──► service container   worker ◄┘
+                     <service>.riteshkr.xyz        Host-based routes      (hardened)          │  Docker Engine
                                                                                                └─ BuildKit builds
 ```
 
@@ -365,7 +370,8 @@ docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml
    Secret values are encrypted and never displayed again.
 6. Review and click **Create and deploy**. The page streams the build live.
 
-Once live, the service page shows its public URL. With `SERVICE_TUNNELS=true`, this is a temporary
+Once live, the service page shows its public URL: `https://<service>.riteshkr.xyz` with the domain overlay
+(`compose.edge.yml`). Without a domain and with `SERVICE_TUNNELS=true`, it is a temporary
 `trycloudflare.com` address and is labelled as such.
 
 > [!IMPORTANT]
@@ -549,8 +555,19 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 
 ---
 
+## Author
+
+Built by **Ritesh Kumar**.
+
+[![GitHub](https://img.shields.io/badge/GitHub-RiteshKumar2e-181717?logo=github)](https://github.com/RiteshKumar2e)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-riteshkumar--tech-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/riteshkumar-tech/)
+[![Portfolio](https://img.shields.io/badge/Portfolio-riteshkr.info-2E44D6?logo=googlechrome&logoColor=white)](https://riteshkr.info/)
+[![Email](https://img.shields.io/badge/Email-riteshkumar90359%40gmail.com-EA4335?logo=gmail&logoColor=white)](mailto:riteshkumar90359@gmail.com)
+
+---
+
 <div align="center">
 
-**Rover** · Self-hosted deploys, from Git to live in one click.
+**Rover** · Self-hosted deploys, from Git to live in one click · [rover.riteshkr.xyz](https://rover.riteshkr.xyz)
 
 </div>
