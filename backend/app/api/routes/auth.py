@@ -77,20 +77,56 @@ OTP_RESEND_AFTER = timedelta(seconds=60)
 OTP_MAX_ATTEMPTS = 5  # wrong codes per user per 15 minutes; after that a new code is needed
 
 
-def _otp_hash(user: User, code: str) -> str:
-    # Codes repeat across users; binding the hash to the user keeps token_hash unique.
-    return hash_token(f"otp:{user.id}:{code}")
+def _otp_hash(user: User, code: str, purpose: str = "verify_otp") -> str:
+    # Codes repeat across users and purposes; binding the hash to both keeps token_hash unique.
+    return hash_token(f"{purpose}:{user.id}:{code}")
 
 
-def _issue_otp(db: Session, user: User) -> str:
-    """A fresh 6-digit code. Any earlier unused code stops working."""
+def _issue_otp(db: Session, user: User, purpose: str = "verify_otp") -> str:
+    """A fresh 6-digit code (verify_otp: confirm the email; login_otp: second sign-in step).
+    Any earlier unused code of the same purpose stops working."""
     now = utcnow()
-    for old in db.scalars(select(EmailToken).where(EmailToken.user_id == user.id, EmailToken.purpose == "verify_otp",
+    for old in db.scalars(select(EmailToken).where(EmailToken.user_id == user.id, EmailToken.purpose == purpose,
                                                    EmailToken.used_at.is_(None))):
         old.used_at = now
     code = f"{secrets.randbelow(1_000_000):06d}"
-    db.add(EmailToken(user_id=user.id, purpose="verify_otp", token_hash=_otp_hash(user, code), expires_at=now + OTP_TTL))
+    db.add(EmailToken(user_id=user.id, purpose=purpose, token_hash=_otp_hash(user, code, purpose),
+                      expires_at=now + OTP_TTL))
     return code
+
+
+def _check_otp(db: Session, user: User, code: str, purpose: str) -> None:
+    """Consume ``code`` or raise: rate-limited, single-use, expiring."""
+    if not hit(f"{purpose}:{user.id}", OTP_MAX_ATTEMPTS, 900):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new code and try again.")
+    row = db.scalar(select(EmailToken).where(EmailToken.token_hash == _otp_hash(user, code, purpose),
+                                             EmailToken.purpose == purpose, EmailToken.user_id == user.id))
+    now = utcnow()
+    if row is None or row.used_at is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the latest email and try again.")
+    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=now.tzinfo)
+    if expires <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Request a new one.")
+    row.used_at = now
+
+
+def _resend_wait(db: Session, user: User, purpose: str) -> int:
+    """Seconds until another code may be sent (0 = now)."""
+    last = db.scalar(select(EmailToken.created_at).where(EmailToken.user_id == user.id, EmailToken.purpose == purpose)
+                     .order_by(EmailToken.created_at.desc()).limit(1))
+    if last is None:
+        return 0
+    last = last if last.tzinfo else last.replace(tzinfo=utcnow().tzinfo)
+    return max(0, int((last + OTP_RESEND_AFTER - utcnow()).total_seconds()))
+
+
+def _send_signin_code(user: User, code: str) -> None:
+    minutes = int(OTP_TTL.total_seconds() // 60)
+    send_email(user.email, f"{code} is your Rover sign-in code",
+               f"Your Rover sign-in code is:\n\n    {code}\n\n"
+               f"Enter it in the Rover window that asked for it. It expires in {minutes} minutes.\n\n"
+               "If you didn't just try to sign in, someone may have access to your Google account. "
+               "Don't share this code.")
 
 
 def _send_verification(db: Session, user: User) -> None:
@@ -220,14 +256,9 @@ def verify_email(body: TokenIn, db: Session = Depends(get_db)):
 @router.post("/resend-verification", status_code=202, dependencies=[Depends(limit_auth)])
 def resend_verification(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.email_verified_at is None:
-        last = db.scalar(select(EmailToken.created_at).where(EmailToken.user_id == user.id,
-                                                             EmailToken.purpose == "verify_otp")
-                         .order_by(EmailToken.created_at.desc()).limit(1))
-        if last is not None:
-            last = last if last.tzinfo else last.replace(tzinfo=utcnow().tzinfo)
-            wait = int((last + OTP_RESEND_AFTER - utcnow()).total_seconds())
-            if wait > 0:
-                raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Please wait {wait}s before requesting a new code")
+        wait = _resend_wait(db, user, "verify_otp")
+        if wait:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Please wait {wait}s before requesting a new code")
         _send_verification(db, user)
         db.commit()
     return {"status": "sent", "resend_after_seconds": int(OTP_RESEND_AFTER.total_seconds())}
@@ -238,21 +269,70 @@ def verify_otp(body: OtpIn, user: User = Depends(current_user), db: Session = De
     """Verify the signed-in user's email with the 6-digit code from the verification email."""
     if user.email_verified_at is not None:
         return me_out(db, user)
-    if not hit(f"otp:{user.id}", OTP_MAX_ATTEMPTS, 900):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new code and try again.")
-    row = db.scalar(select(EmailToken).where(EmailToken.token_hash == _otp_hash(user, body.code),
-                                             EmailToken.purpose == "verify_otp", EmailToken.user_id == user.id))
-    now = utcnow()
-    if row is None or row.used_at is not None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the latest email and try again.")
-    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=now.tzinfo)
-    if expires <= now:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Request a new one.")
-    row.used_at = now
-    user.email_verified_at = now
+    try:
+        _check_otp(db, user, body.code, "verify_otp")
+    except HTTPException:
+        db.commit()  # keep nothing half-done; the attempt counter lives in the rate limiter
+        raise
+    user.email_verified_at = utcnow()
     audit(db, "user.email_verified", actor_id=user.id, via="otp")
     db.commit()
     return me_out(db, user)
+
+
+# ---- second sign-in step for OAuth providers in OAUTH_EMAIL_CODE ---------------------------------
+def _pending_user(request: Request, db: Session) -> tuple[User, dict]:
+    raw = request.cookies.get(PENDING_COOKIE)
+    try:
+        data = json.loads(decrypt(raw)) if raw else None
+    except ValueError:
+        data = None
+    if not data or utcnow().timestamp() - data.get("t", 0) > OTP_TTL.total_seconds():
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This sign-in expired. Start again with Continue with Google.")
+    user = db.get(User, data["u"])
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This sign-in expired. Start again with Continue with Google.")
+    return user, data
+
+
+@router.get("/signin-code")
+def signin_code_status(request: Request, db: Session = Depends(get_db)):
+    """Which address the pending sign-in's code went to (only for the browser holding the pending cookie)."""
+    user, data = _pending_user(request, db)
+    return {"email": user.email, "provider": data["p"]}
+
+
+@router.post("/signin-code/verify", dependencies=[Depends(limit_auth)])
+def signin_code_verify(body: OtpIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    user, data = _pending_user(request, db)
+    try:
+        _check_otp(db, user, body.code, "login_otp")
+    except HTTPException:
+        db.commit()
+        raise
+    create_session(db, user, request, response)
+    audit(db, "user.login", actor_id=user.id, ip=client_ip(request), via=data["p"], second_factor="email_code")
+    db.commit()
+    response.delete_cookie(PENDING_COOKIE, path="/api/auth")
+    return {"me": me_out(db, user), "next": _safe_next(data.get("n"))}
+
+
+@router.post("/signin-code/resend", status_code=202, dependencies=[Depends(limit_auth)])
+def signin_code_resend(request: Request, db: Session = Depends(get_db)):
+    user, _ = _pending_user(request, db)
+    wait = _resend_wait(db, user, "login_otp")
+    if wait:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Please wait {wait}s before requesting a new code")
+    _send_signin_code(user, _issue_otp(db, user, "login_otp"))
+    db.commit()
+    return {"status": "sent", "resend_after_seconds": int(OTP_RESEND_AFTER.total_seconds())}
+
+
+@router.post("/signin-code/cancel", status_code=204)
+def signin_code_cancel():
+    resp = Response(status_code=204)
+    resp.delete_cookie(PENDING_COOKIE, path="/api/auth")
+    return resp
 
 
 @router.post("/forgot-password", status_code=202, dependencies=[Depends(limit_auth)])
@@ -291,6 +371,10 @@ def providers():
 # ---- OAuth sign-in (GitHub, Google) -------------------------------------------------------------
 OAUTH_PROVIDERS = ("github", "google")
 OAUTH_COOKIE = "rover_oauth"
+# Sign-ins through these providers also need the 6-digit code emailed to the account, every time.
+OAUTH_EMAIL_CODE = {"google"}
+# Encrypted, short-lived "provider said yes, waiting for the email code" marker (no session yet).
+PENDING_COOKIE = "rover_signin_pending"
 # Users created by OAuth have no password until they set one with "forgot password".
 NO_PASSWORD = "!oauth-no-password"
 
@@ -346,10 +430,23 @@ def oauth_callback(provider: str, request: Request, code: str | None = None, sta
             except SignupNotAllowed:
                 db.rollback()
                 return _login_redirect("not_invited")
-            resp = RedirectResponse(f"{get_settings().app_url}{saved['n']}", status_code=303)
-            create_session(db, user, request, resp)
-            audit(db, "user.login", actor_id=user.id, ip=client_ip(request), via=provider)
-            db.commit()
+            if provider in OAUTH_EMAIL_CODE:
+                # Second step: no session yet. Email a code; the sign-in page asks for it.
+                db.commit()  # keep the (new) account and provider link
+                code = _issue_otp(db, user, "login_otp")
+                _send_signin_code(user, code)
+                audit(db, "user.login_code_sent", actor_id=user.id, ip=client_ip(request), via=provider)
+                db.commit()
+                resp = RedirectResponse(f"{get_settings().app_url}/login?signin=code", status_code=303)
+                pending = json.dumps({"u": user.id, "p": provider, "n": saved["n"],
+                                      "t": int(utcnow().timestamp())})
+                resp.set_cookie(PENDING_COOKIE, encrypt(pending), max_age=int(OTP_TTL.total_seconds()), httponly=True,
+                                secure=get_settings().cookie_secure, samesite="lax", path="/api/auth")
+            else:
+                resp = RedirectResponse(f"{get_settings().app_url}{saved['n']}", status_code=303)
+                create_session(db, user, request, resp)
+                audit(db, "user.login", actor_id=user.id, ip=client_ip(request), via=provider)
+                db.commit()
     resp.delete_cookie(OAUTH_COOKIE, path="/api/auth/oauth")
     return resp
 

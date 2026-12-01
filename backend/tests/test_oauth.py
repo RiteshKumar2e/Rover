@@ -69,6 +69,7 @@ def test_verified_email_links_existing_account(client, providers):
     c = make_client()
     q = _start(c, "google")
     c.get("/api/auth/oauth/google/callback", params={"code": "c", "state": q["state"][0]}, follow_redirects=False)
+    assert c.post("/api/auth/signin-code/verify", json={"code": _code()}).status_code == 200
     assert c.get("/api/auth/me").json()["user"]["email"] == "octo@example.com"
     with SessionLocal() as db:
         assert db.query(User).count() == 1
@@ -88,3 +89,76 @@ def test_callback_url_override(monkeypatch):
     assert oauth.callback_url("github") == f"{s.api_url}/api/auth/oauth/github/callback"
     monkeypatch.setattr(s, "github_callback_url", "https://rover.example.com/api/auth/oauth/github/callback/")
     assert oauth.callback_url("github") == "https://rover.example.com/api/auth/oauth/github/callback"
+
+
+def _code() -> str:
+    from app.services import email as email_svc
+    return email_svc.OUTBOX[-1]["Subject"].split()[0]
+
+
+def _google_callback(c, nxt="/dashboard/services"):
+    q = _start(c, "google", nxt)
+    return c.get("/api/auth/oauth/google/callback", params={"code": "c", "state": q["state"][0]},
+                 follow_redirects=False)
+
+
+def test_google_sign_in_needs_the_emailed_code_every_time(client, providers):
+    providers["value"] = oauth.Identity("google", "g-1", "octo@example.com", "Octo")
+    for attempt in range(2):  # first sign-up and a returning sign-in both need a code
+        c = make_client()
+        r = _google_callback(c)
+        assert r.status_code == 303 and r.headers["location"].endswith("/login?signin=code")
+        assert c.get("/api/auth/me").status_code == 401  # no session yet
+        assert c.get("/api/auth/signin-code").json() == {"email": "octo@example.com", "provider": "google"}
+        code = _code()
+        from app.services import email as email_svc
+        assert "sign-in code" in email_svc.OUTBOX[-1]["Subject"]
+        wrong = "000000" if code != "000000" else "111111"
+        assert c.post("/api/auth/signin-code/verify", json={"code": wrong}).status_code == 400
+        assert c.get("/api/auth/me").status_code == 401
+        r = c.post("/api/auth/signin-code/verify", json={"code": code})
+        assert r.status_code == 200 and r.json()["next"] == "/dashboard/services"
+        assert r.json()["me"]["user"]["email_verified"] is True
+        assert c.get("/api/auth/me").json()["user"]["email"] == "octo@example.com"
+        # The code is single-use and the pending sign-in is gone.
+        assert c.post("/api/auth/signin-code/verify", json={"code": code}).status_code == 401
+    with SessionLocal() as db:
+        assert db.query(User).count() == 1
+
+
+def test_signin_code_is_bound_to_the_browser_and_expires(client, providers, monkeypatch):
+    providers["value"] = oauth.Identity("google", "g-2", "octo@example.com", "Octo")
+    c = make_client()
+    _google_callback(c)
+    code = _code()
+    # Another browser with the right code but no pending cookie gets nothing.
+    assert make_client().post("/api/auth/signin-code/verify", json={"code": code}).status_code == 401
+    from app.api.routes import auth as auth_routes
+    from datetime import timedelta
+    monkeypatch.setattr(auth_routes, "OTP_TTL", timedelta(seconds=-1))
+    r = c.post("/api/auth/signin-code/verify", json={"code": code})
+    assert r.status_code == 401 and "expired" in r.json()["detail"]
+
+
+def test_signin_code_resend_and_cancel(client, providers, monkeypatch):
+    providers["value"] = oauth.Identity("google", "g-3", "octo@example.com", "Octo")
+    c = make_client()
+    _google_callback(c)
+    first = _code()
+    assert c.post("/api/auth/signin-code/resend").status_code == 429  # just sent
+    from app.api.routes import auth as auth_routes
+    from datetime import timedelta
+    monkeypatch.setattr(auth_routes, "OTP_RESEND_AFTER", timedelta(seconds=0))
+    assert c.post("/api/auth/signin-code/resend").status_code == 202
+    second = _code()
+    if second != first:
+        assert c.post("/api/auth/signin-code/verify", json={"code": first}).status_code == 400
+    assert c.post("/api/auth/signin-code/cancel").status_code == 204
+    assert c.post("/api/auth/signin-code/verify", json={"code": second}).status_code == 401
+
+
+def test_github_sign_in_is_unchanged(client, providers):
+    q = _start(client)
+    r = client.get("/api/auth/oauth/github/callback", params={"code": "c", "state": q["state"][0]}, follow_redirects=False)
+    assert r.headers["location"].endswith("/dashboard/services")
+    assert client.get("/api/auth/me").status_code == 200
