@@ -11,6 +11,7 @@ import { VStack } from '@astryxdesign/core/VStack'
 import { DeployStatusLabel, IN_PROGRESS } from '../../components/Status'
 import { TRIGGER_LABEL, duration, shortSha } from '../../services/format'
 import type { Deployment } from '../../types/api'
+import { FAILURE_STAGE_LABEL } from './failure'
 import { useServiceAction } from './hooks'
 
 type Row = Deployment & Record<string, unknown>
@@ -62,6 +63,7 @@ export function DeploymentsTable({ deployments, currentId = null, showService = 
             <DeployStatusLabel status={d.status} />
             {d.id === currentId ? <Text type="supporting">Current</Text> : null}
             {d.cancel_requested && IN_PROGRESS.includes(d.status) ? <Text type="supporting">Cancelling…</Text> : null}
+            {d.failure_stage ? <Text type="supporting">at {FAILURE_STAGE_LABEL[d.failure_stage] ?? d.failure_stage}</Text> : null}
           </VStack>
         ) },
         ...(showService ? [{ key: 'service_name', header: 'Service', renderCell: (d: Row) => (
@@ -71,13 +73,17 @@ export function DeploymentsTable({ deployments, currentId = null, showService = 
           <VStack gap={0.5}>
             <Text type="code">{shortSha(d.commit_sha)} · {d.branch}</Text>
             {d.commit_message ? <Text type="supporting" maxLines={1}>{d.commit_message}</Text> : null}
-            {d.error_message && d.status === 'failed' ? <Text type="supporting" maxLines={2}>{d.error_message}</Text> : null}
+            {d.error_message && d.status === 'failed' ? (
+              // Truncated here; the deployment detail banner in Logs shows it in full.
+              <Text type="supporting" maxLines={2}>{d.error_message}</Text>
+            ) : null}
+            {d.status === 'failed' && onLogs ? <Link onClick={() => onLogs(d.id)}>View logs and details</Link> : null}
           </VStack>
         ) },
         { key: 'trigger', header: 'Trigger', renderCell: (d) => <Text>{TRIGGER_LABEL[d.trigger] ?? d.trigger}</Text> },
         { key: 'created_at', header: 'Created', renderCell: (d) => <Timestamp value={d.created_at} format="relative" /> },
         { key: 'duration', header: 'Duration', renderCell: (d) => (
-          <Text hasTabularNumbers>{duration(d.started_at, d.completed_at)}</Text>
+          <Text hasTabularNumbers>{d.failure_stage === 'handoff' ? 'Did not start' : duration(d.started_at, d.completed_at)}</Text>
         ) },
         { key: 'actions', header: '', align: 'end', renderCell: (d) => <Actions d={d} currentId={currentId} onLogs={onLogs} /> },
       ]}

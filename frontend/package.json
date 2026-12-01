@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "theme:build": "astryx theme build src/theme/roverTheme.ts --detail full"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.17",

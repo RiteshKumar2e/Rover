@@ -48,6 +48,21 @@ def service_dict(svc: Service) -> dict:
     }
 
 
+def failure_stage(d: Deployment) -> str | None:
+    """Where a failed deployment stopped, derived from what the pipeline recorded:
+    handoff (no worker ever started it), build (the build ran and failed), or deploy
+    (build succeeded or was reused, but the container did not start or pass its health check)."""
+    if d.status != "failed":
+        return None
+    if d.started_at is None:
+        return "handoff"
+    if d.build_status == "failed":
+        return "build"
+    if d.build_status in ("succeeded", "skipped") and d.image_ref:
+        return "deploy"
+    return "build" if d.build_status in ("running", "pending") else "prepare"
+
+
 def deployment_dict(d: Deployment, service_name: str | None = None) -> dict:
     return {
         "id": d.id, "service_id": d.service_id, "service_name": service_name, "trigger": d.trigger,
@@ -55,6 +70,9 @@ def deployment_dict(d: Deployment, service_name: str | None = None) -> dict:
         "commit_message": d.commit_message, "image_ref": d.image_ref, "error_message": d.error_message,
         "rollback_of_id": d.rollback_of_id, "region": d.region, "cancel_requested": d.cancel_requested,
         "created_at": d.created_at, "started_at": d.started_at, "completed_at": d.completed_at,
+        # True once a worker picked the job up; False means the build never started.
+        "build_started": d.started_at is not None,
+        "failure_stage": failure_stage(d),
     }
 
 

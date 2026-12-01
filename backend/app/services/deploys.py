@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import Deployment, DeploymentEvent, Service, WorkerJob
+from app.models import Deployment, DeploymentEvent, LogLine, Service, WorkerJob
 from app.services import state_machine as sm
 from app.services.audit import audit
 from app.services.quotas import QuotaExceeded, check_can_run
@@ -42,6 +42,10 @@ def config_snapshot(svc: Service) -> dict:
     }
 
 
+# Shared with the UI so a hand-off failure is never mistaken for a build failure.
+HANDOFF_FAILED_PREFIX = "The build did not start."
+
+
 def _dispatch(db: Session, dep: Deployment, kind: str, payload: dict) -> None:
     job = WorkerJob(kind=kind, deployment_id=dep.id, service_id=dep.service_id, payload=payload)
     db.add(job)
@@ -49,9 +53,15 @@ def _dispatch(db: Session, dep: Deployment, kind: str, payload: dict) -> None:
     try:
         enqueue(kind, region=dep.region, job_id=job.id, deployment_id=dep.id)
     except QueueUnavailable as exc:
+        # Hand-off failure: no worker ever received the job, so nothing was built. Say exactly that,
+        # in the deployment record, its event timeline and its deploy log (so the Logs tab is not empty).
         db.refresh(dep)
+        message = (f"{HANDOFF_FAILED_PREFIX} Rover could not submit the deployment to its build worker: {exc}. "
+                   "Check that Redis is running and REDIS_URL points at it, then redeploy.")
         if dep.status == sm.QUEUED:
-            sm.transition(db, dep, sm.FAILED, f"Could not hand off to the build plane: {exc}")
+            sm.transition(db, dep, sm.FAILED, message)
+            db.add(LogLine(service_id=dep.service_id, deployment_id=dep.id, stream="deploy", level="error",
+                           message=f"==> {message}"))
         job.status, job.error = "failed", str(exc)
         svc = db.get(Service, dep.service_id)
         if svc and svc.status == "deploying":

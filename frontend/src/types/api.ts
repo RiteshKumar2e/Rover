@@ -109,6 +109,10 @@ export interface Deployment {
   created_at: string
   started_at: string | null
   completed_at: string | null
+  /** True once a worker picked the job up; false means the build never started. */
+  build_started?: boolean
+  /** Where a failed deployment stopped; null unless status is "failed". */
+  failure_stage?: 'handoff' | 'prepare' | 'build' | 'deploy' | null
 }
 
 export interface DeploymentEvent {

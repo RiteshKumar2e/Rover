@@ -12,13 +12,25 @@ class QueueUnavailable(RuntimeError):
     pass
 
 
-async def _enqueue_async(job: str, kwargs: dict, queue: str) -> None:
+def redis_endpoint() -> str:
+    """host:port of the job queue, for error messages (never includes credentials)."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(get_settings().redis_url)
+    return f"{parts.hostname}:{parts.port or 6379}"
+
+
+async def _enqueue_async(job: str, kwargs: dict, queue: str, job_id: str | None) -> None:
     from arq import create_pool
     from arq.connections import RedisSettings
 
-    pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url), retry=0)
+    settings = RedisSettings.from_dsn(get_settings().redis_url)
+    settings.conn_timeout, settings.conn_retries = 3, 1  # fail in seconds, with one retry for a blip
+    pool = await create_pool(settings, retry=0)
     try:
-        await pool.enqueue_job(job, _queue_name=queue, **kwargs)
+        # The WorkerJob id doubles as arq's job id: a resubmission of the same job is ignored by Redis
+        # instead of creating a second active build. ``None`` means it is already queued (accepted).
+        await pool.enqueue_job(job, _queue_name=queue, _job_id=job_id, **kwargs)
     finally:
         await pool.aclose()
 
@@ -30,9 +42,12 @@ def _default_enqueue(job: str, region: str = "local", **kwargs) -> None:
     # Own thread + own loop: safe from both sync routes and async routes (running loop).
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(lambda: asyncio.run(asyncio.wait_for(_enqueue_async(job, kwargs, queue), timeout=5))).result()
-    except Exception as exc:  # connection refused, timeout, ...
-        raise QueueUnavailable(f"Job queue unavailable ({type(exc).__name__})") from exc
+            pool.submit(lambda: asyncio.run(asyncio.wait_for(
+                _enqueue_async(job, kwargs, queue, kwargs.get("job_id")), timeout=12))).result()
+    except Exception as exc:  # connection refused, timeout, auth error, ...
+        detail = str(exc).strip()
+        reason = type(exc).__name__ + (f": {detail[:200]}" if detail else "")
+        raise QueueUnavailable(f"job queue at {redis_endpoint()} did not accept the job ({reason})") from exc
 
 
 # Swappable for tests (records jobs instead of talking to Redis).

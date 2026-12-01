@@ -112,10 +112,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _redis_auth(self) -> "Settings":
-        """Combine REDIS_URL (host/port/db only) with REDIS_PASSWORD unless the URL already has credentials."""
+        """Combine REDIS_URL (host/port/db only) with REDIS_PASSWORD unless the URL already has credentials.
+
+        ``localhost`` is pinned to ``127.0.0.1``. On Windows ``localhost`` resolves to ``::1`` first; Docker
+        publishes Redis on IPv4 only, and a refused ``::1`` connect takes ~2 s there, longer than arq's 1 s
+        connect timeout, so every job hand-off timed out ("Job queue unavailable (TimeoutError)") even
+        though Redis was up. See docs/DEPLOYMENT_HANDOFF_ROOT_CAUSE.md.
+        """
         from urllib.parse import quote, urlsplit, urlunsplit
 
         parts = urlsplit(self.redis_url)
+        if parts.hostname == "localhost":
+            netloc = parts.netloc.replace("localhost", "127.0.0.1", 1) if "@" not in parts.netloc else \
+                parts.netloc.rsplit("@", 1)[0] + "@" + parts.netloc.rsplit("@", 1)[1].replace("localhost", "127.0.0.1", 1)
+            parts = parts._replace(netloc=netloc)
+            self.redis_url = urlunsplit(parts)
         if self.redis_password and "@" not in parts.netloc:
             netloc = f":{quote(self.redis_password, safe='')}@{parts.netloc}"
             self.redis_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
