@@ -110,7 +110,7 @@ def _create_user(db: Session, email: str, password_hash: str, name: str, request
 
 @router.post("/register", response_model=MeOut, status_code=201, dependencies=[Depends(limit_auth)])
 def register(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    if not antispam.check(body, request):
+    if not antispam.check(body, request, "signup"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Registration failed")
     email = body.email.lower()
     if db.scalar(select(User).where(User.email == email)):
@@ -198,7 +198,7 @@ def resend_verification(user: User = Depends(current_user), db: Session = Depend
 
 @router.post("/forgot-password", status_code=202, dependencies=[Depends(limit_auth)])
 def forgot_password(body: EmailIn, request: Request, db: Session = Depends(get_db)):
-    if not antispam.check(body, request):
+    if not antispam.check(body, request, "password_reset"):
         return {"status": "accepted"}  # same answer as a real request
     user = db.scalar(select(User).where(User.email == body.email.lower(), User.deleted_at.is_(None)))
     if user:  # same response either way: no account enumeration

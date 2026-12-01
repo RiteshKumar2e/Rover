@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     enforce_https: bool = Field(default=False, alias="ENFORCE_HTTPS")
     # Cloudflare Turnstile. When the secret is set, sign-up and password reset require a token.
     turnstile_secret_key: str = Field(default="", alias="TURNSTILE_SECRET_KEY")
+    # Hostnames a Turnstile token may come from (Siteverify's "hostname"). Empty: the hosts of APP_URL
+    # and CORS_ORIGINS. Production lists only public hosts, e.g. rover.riteshkr.xyz,app.riteshkr.xyz.
+    turnstile_hostnames: str = Field(default="", alias="TURNSTILE_HOSTNAMES")
 
     # Domains: hostnames are {service-slug}.{DEPLOYMENT_BASE_DOMAIN}. No default production domain.
     deployment_base_domain: str = Field(default="localhost", alias="DEPLOYMENT_BASE_DOMAIN")
@@ -181,6 +184,15 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def turnstile_hostname_list(self) -> list[str]:
+        from urllib.parse import urlsplit
+
+        if self.turnstile_hostnames.strip():
+            return self._list(self.turnstile_hostnames)
+        hosts = [urlsplit(u).hostname for u in [self.app_url, *self.cors_origin_list]]
+        return sorted({h.lower() for h in hosts if h})
 
     @property
     def allowed_git_host_list(self) -> list[str]:

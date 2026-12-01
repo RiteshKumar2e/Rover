@@ -92,11 +92,37 @@ def test_turnstile_required_when_configured(client, monkeypatch):
     from app.core.config import get_settings
     from app.security import antispam
     monkeypatch.setattr(get_settings(), "turnstile_secret_key", "secret")
-    monkeypatch.setattr(antispam, "VERIFY", lambda token, ip: token == "good")
+    monkeypatch.setattr(get_settings(), "turnstile_hostnames", "rover.riteshkr.xyz")
+    # Siteverify results by token: only the right action on the right host is accepted.
+    results = {
+        "good": {"success": True, "action": "signup", "hostname": "rover.riteshkr.xyz"},
+        "bad": {"success": False, "error-codes": ["invalid-input-response"]},
+        "wrong-action": {"success": True, "action": "contact", "hostname": "rover.riteshkr.xyz"},
+        "wrong-host": {"success": True, "action": "signup", "hostname": "evil.example"},
+        "reset": {"success": True, "action": "password_reset", "hostname": "rover.riteshkr.xyz"},
+    }
+    seen = []
+    monkeypatch.setattr(antispam, "VERIFY", lambda token, ip: seen.append(token) or results.get(token))
     body = {"email": "h@example.com", "password": TEST_PASSWORD}
     assert client.post("/api/auth/register", json=body).status_code == 400
-    assert client.post("/api/auth/register", json={**body, "captcha_token": "bad"}).status_code == 400
+    for token in ("bad", "wrong-action", "wrong-host", "unreachable"):
+        assert client.post("/api/auth/register", json={**body, "captcha_token": token}).status_code == 400, token
+    too_long = "x" * 2049
+    assert client.post("/api/auth/register", json={**body, "captcha_token": too_long}).status_code in (400, 422)
+    assert too_long not in seen  # never sent to Cloudflare
     assert client.post("/api/auth/register", json={**body, "captcha_token": "good"}).status_code == 201
+    # The password-reset form has its own action.
+    assert client.post("/api/auth/forgot-password", json={"email": "h@example.com", "captcha_token": "good"}).status_code == 400
+    assert client.post("/api/auth/forgot-password", json={"email": "h@example.com", "captcha_token": "reset"}).status_code == 202
+
+
+def test_turnstile_hostnames_default_to_app_hosts(monkeypatch):
+    from app.core.config import get_settings
+    s = get_settings()
+    monkeypatch.setattr(s, "turnstile_hostnames", "")
+    monkeypatch.setattr(s, "app_url", "https://rover.riteshkr.xyz")
+    monkeypatch.setattr(s, "cors_origins", "https://rover.riteshkr.xyz,https://app.riteshkr.xyz")
+    assert s.turnstile_hostname_list == ["app.riteshkr.xyz", "rover.riteshkr.xyz"]
 
 
 def test_https_enforcement(monkeypatch):

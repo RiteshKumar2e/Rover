@@ -38,7 +38,7 @@ class ContactIn(AntiSpam):
 def contact(body: ContactIn, request: Request, db: Session = Depends(get_db)):
     if not hit(f"contact:{client_ip(request)}", 5, 3600):
         raise HTTPException(429, "Too many messages from this address. Try again later.")
-    if not antispam.check(body, request):
+    if not antispam.check(body, request, "contact"):
         return {"status": "received"}  # same answer for bots; nothing stored
     msg = ContactMessage(name=body.name, email=body.email.lower(), topic=body.topic, message=body.message,
                          ip_address=client_ip(request))
