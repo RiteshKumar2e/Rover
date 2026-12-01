@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import text
+
+from app.api.routes import auth, contact, git, github, platform, projects, regions, services
+from app.core.config import get_settings
+from app.core.db import SessionLocal, engine
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+CSRF_EXEMPT = {"/api/github/webhook"}
+
+
+def _report_database_source() -> None:
+    """Say which database this process uses, and warn when the shell overrides backend/.env.
+    Shell variables win over .env, so a stale DATABASE_URL or ROVER_DISABLE_DOTENV in a terminal
+    silently points the server at another database (e.g. an old local rover.db)."""
+    import os
+    from pathlib import Path
+
+    log = logging.getLogger("rover")
+    url = get_settings().database_url
+    shown = f"local SQLite file {url.split(':///', 1)[-1]}" if url.startswith("sqlite") else url.split("@")[-1].split("?")[0]
+    log.info("Database: %s", shown)
+    if os.environ.get("ROVER_DISABLE_DOTENV") == "1":
+        log.warning("ROVER_DISABLE_DOTENV=1 is set in this shell, so backend/.env is IGNORED (that variable is for tests). "
+                    "Unset it and restart: PowerShell `Remove-Item Env:ROVER_DISABLE_DOTENV`, bash `unset ROVER_DISABLE_DOTENV`.")
+        return
+    env_file = Path(__file__).resolve().parents[1] / ".env"
+    file_url = None
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.strip().startswith("DATABASE_URL="):
+                file_url = line.split("=", 1)[1].strip().strip("'\"")
+    if os.environ.get("DATABASE_URL") and file_url and os.environ["DATABASE_URL"] != file_url:
+        log.warning("DATABASE_URL from this shell overrides backend/.env, so the server is NOT using the database in .env. "
+                    "Unset it and restart: PowerShell `Remove-Item Env:DATABASE_URL`, bash `unset DATABASE_URL`.")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    from app.services.quotas import seed_plans
+
+    _report_database_source()
+    try:
+        from pathlib import Path
+
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "migrations"))
+        head = ScriptDirectory.from_config(cfg).get_current_head()
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+        if current != head:
+            logging.getLogger("rover").error(
+                "Database is at migration %s but the code needs %s. Run: alembic upgrade head", current, head)
+    except Exception as exc:  # never block startup on the check itself
+        logging.getLogger("rover").warning("Could not check database migrations: %s", exc)
+    try:
+        with SessionLocal() as db:
+            seed_plans(db)
+            from app.services.regions import seed_regions
+
+            seed_regions(db)
+            db.commit()
+    except Exception as exc:  # tables missing: migrations not applied yet
+        logging.getLogger("rover").warning("Plan seeding skipped (%s). Run `alembic upgrade head`.", exc)
+    yield
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    if s.is_production and s.secret_key.startswith("dev-"):
+        raise RuntimeError("Set ROVER_SECRET_KEY in production")
+    if s.is_production and not (s.cookie_secure and s.enforce_https):
+        logging.getLogger("rover").warning("Production without COOKIE_SECURE=true and ENFORCE_HTTPS=true is insecure")
+    app = FastAPI(title="Rover API", version="0.1.0", lifespan=lifespan,
+                  docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    app.add_middleware(CORSMiddleware, allow_origins=s.cors_origin_list, allow_credentials=True,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Content-Type", "X-Rover-Client"])
+
+    @app.middleware("http")
+    async def csrf_and_headers(request: Request, call_next):
+        if s.enforce_https:
+            proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+            if proto == "http" and request.url.path != "/api/health":
+                return RedirectResponse(str(request.url.replace(scheme="https")), status_code=308)
+        # Session cookies are SameSite=Lax; state-changing requests must also carry a custom
+        # header, which browsers only allow cross-origin after a CORS preflight we do not grant.
+        if (request.method not in SAFE_METHODS and request.url.path.startswith("/api/")
+                and request.url.path not in CSRF_EXEMPT and request.headers.get("x-rover-client") != "web"):
+            return JSONResponse({"detail": "Missing X-Rover-Client header"}, status_code=403)
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        if s.enforce_https:
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
+
+    for r in (auth.router, contact.router, regions.router, projects.router, services.router, platform.router, github.router, git.router):
+        app.include_router(r)
+
+    def _checks() -> dict[str, str]:
+        checks = {"database": "ok"}
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            checks["database"] = "unavailable"
+        try:
+            import redis
+
+            redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5).ping()
+            checks["queue"] = "ok"
+        except Exception:
+            checks["queue"] = "unavailable"
+        return checks
+
+    @app.get("/api/status", tags=["system"])
+    def status_page():
+        """Same checks as /api/health, always 200, for the public status page."""
+        checks = _checks()
+        return {"status": "ok" if all(v == "ok" for v in checks.values()) else "degraded", "checks": checks}
+
+    @app.get("/api/health", tags=["system"])
+    def health():
+        checks = {"database": "ok"}
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            checks["database"] = "unavailable"
+        try:
+            import redis
+
+            redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5).ping()
+            checks["queue"] = "ok"
+        except Exception:
+            checks["queue"] = "unavailable"
+        ok = all(v == "ok" for v in checks.values())
+        return JSONResponse({"status": "ok" if ok else "degraded", "checks": checks}, status_code=200 if ok else 503)
+
+    @app.get("/api/config", tags=["system"])
+    def public_config():
+        return {"deployment_base_domain": s.deployment_base_domain, "url_scheme": s.deployment_url_scheme,
+                "github_app_configured": s.github_configured, "email_backend": s.email_backend,
+                "custom_domain_target": s.custom_domain_target or None}
+
+    return app
+
+
+app = create_app()

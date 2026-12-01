@@ -1,0 +1,151 @@
+# Rover local platform. Planes:
+#   control plane : redis, api, frontend  (network: rover-internal); data lives in Turso
+#   build/runtime : worker (+ the host Docker daemon), traefik (edge for customer apps)
+# Customer containers get one network each (rover-net-<slug>), joined only by traefik and
+# the worker. They are never attached to rover-internal, so they cannot reach the API,
+# database or queue. Only the worker mounts the Docker socket; the API never does.
+#
+# Settings come from backend/.env (API + worker) and frontend/.env (baked into the frontend
+# build). The database is Turso (DATABASE_URL + TURSO_AUTH_TOKEN in backend/.env); there is no
+# local database container. Pass backend/.env with --env-file so traefik and grafana use the same values:
+#
+#   docker compose --env-file backend/.env up --build                       # platform
+#   docker compose --env-file backend/.env --profile monitoring up -d       # + monitoring
+
+name: rover
+
+x-backend-env-file: &backend-env-file
+  - path: backend/.env
+    required: true
+
+# Container-specific overrides on top of backend/.env (hostnames inside the compose network).
+# DATABASE_URL is NOT overridden: API and worker use the Turso database from backend/.env.
+x-backend-overrides: &backend-overrides
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    # Loopback only: lets an API started on the host (uvicorn, REDIS_URL=redis://localhost:6379/0)
+    # share the queue and worker heartbeats with the worker container. Never exposed to the network.
+    ports: ["127.0.0.1:6379:6379"]
+    networks: [rover-internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    env_file: *backend-env-file
+    environment: *backend-overrides
+    depends_on:
+      redis: { condition: service_healthy }
+    networks: [rover-internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., dockerfile: infrastructure/docker/worker.Dockerfile }
+    container_name: rover-worker
+    env_file: *backend-env-file
+    environment:
+      <<: *backend-overrides
+      ROVER_WORK_DIR: /var/lib/rover/builds
+      TRAEFIK_ROUTES_DIR: /etc/traefik/dynamic
+      TRAEFIK_CONTAINER: rover-traefik
+      ROVER_WORKER_CONTAINER: rover-worker
+      DOCKER_BUILDKIT: "1"
+    depends_on:
+      redis: { condition: service_healthy }
+    volumes:
+      # Build/runtime plane only. In production this runs on dedicated worker hosts whose
+      # Docker daemon serves customer workloads exclusively (see docs/security.md).
+      - /var/run/docker.sock:/var/run/docker.sock
+      - builds:/var/lib/rover/builds
+      - traefik-routes:/etc/traefik/dynamic
+    networks: [rover-internal]
+    restart: unless-stopped
+
+  traefik:
+    image: traefik:v3.3
+    container_name: rover-traefik
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - traefik-routes:/etc/traefik/dynamic:ro
+      - letsencrypt:/letsencrypt
+    networks: [rover-edge]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  frontend:
+    # frontend/.env (public VITE_* values) is read by Vite during this image build.
+    build: { context: ., dockerfile: infrastructure/docker/frontend.Dockerfile }
+    ports: ["5173:8080"]
+    depends_on: [api]
+    networks: [rover-internal]
+    restart: unless-stopped
+
+  # Monitoring UIs bind to 127.0.0.1 only: reach them over SSH tunnel / VPN, never publicly.
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    profiles: [monitoring]
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [rover-edge]
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.4.2
+    profiles: [monitoring]
+    volumes: [loki-data:/loki]
+    networks: [rover-edge]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Required; supplied from backend/.env or the deployment environment. Use a strong value.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD (backend/.env) to a strong password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./infrastructure/monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/rover.yml:ro
+      - grafana-data:/var/lib/grafana
+    networks: [rover-edge]
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null || curl -fs http://localhost:3000/api/health >/dev/null"]
+      interval: 15s
+      retries: 10
+    restart: unless-stopped
+
+networks:
+  rover-internal: {}
+  rover-edge: {}
+
+volumes:
+  redisdata: {}
+  builds: {}
+  traefik-routes: {}
+  letsencrypt: {}
+  grafana-data: {}
+  prometheus-data: {}
+  loki-data: {}

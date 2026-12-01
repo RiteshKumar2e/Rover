@@ -1,0 +1,135 @@
+"""Central configuration. Every infrastructure-specific value comes from the environment."""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# Tests set ROVER_DISABLE_DOTENV=1 so a developer's personal backend/.env can't change results.
+_BACKEND_ENV = None if os.environ.get("ROVER_DISABLE_DOTENV") == "1" else Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    # backend/.env, found regardless of the working directory. Real environment variables win.
+    model_config = SettingsConfigDict(env_file=_BACKEND_ENV, extra="ignore")
+
+    environment: str = Field(default="development", alias="ROVER_ENV")
+    # Used to sign nothing sensitive on its own; session tokens are random and stored hashed.
+    secret_key: str = Field(default="dev-insecure-change-me", alias="ROVER_SECRET_KEY")
+    # Fernet key (urlsafe base64, 32 bytes) for encrypting env vars and tokens at rest.
+    encryption_key: str = Field(default="", alias="ROVER_ENCRYPTION_KEY")
+
+    # Rover stores everything in Turso: DATABASE_URL=libsql://<db>-<org>.turso.io plus TURSO_AUTH_TOKEN.
+    # There is no local database file. Only the test suite (ROVER_ENV=test) uses a throwaway libSQL file.
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    turso_auth_token: str = Field(default="", alias="TURSO_AUTH_TOKEN")
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+
+    app_url: str = Field(default="http://localhost:5173", alias="APP_URL")
+    api_url: str = Field(default="http://localhost:8000", alias="API_URL")
+    cors_origins: str = Field(default="http://localhost:5173", alias="CORS_ORIGINS")
+
+    session_ttl_hours: int = Field(default=24 * 14, alias="SESSION_TTL_HOURS")
+    cookie_secure: bool = Field(default=False, alias="COOKIE_SECURE")
+    # Redirect plain-HTTP requests (per X-Forwarded-Proto) to HTTPS and send HSTS.
+    enforce_https: bool = Field(default=False, alias="ENFORCE_HTTPS")
+    # Cloudflare Turnstile. When the secret is set, sign-up and password reset require a token.
+    turnstile_secret_key: str = Field(default="", alias="TURNSTILE_SECRET_KEY")
+
+    # Domains: hostnames are {service-slug}.{DEPLOYMENT_BASE_DOMAIN}. No default production domain.
+    deployment_base_domain: str = Field(default="localhost", alias="DEPLOYMENT_BASE_DOMAIN")
+    deployment_url_scheme: str = Field(default="http", alias="DEPLOYMENT_URL_SCHEME")
+    # Hostname customers point CNAME records at for custom domains.
+    custom_domain_target: str = Field(default="", alias="CUSTOM_DOMAIN_CNAME_TARGET")
+
+    # Email: "console" prints links to the API log (development only); "smtp" sends mail.
+    email_backend: str = Field(default="console", alias="EMAIL_BACKEND")
+    smtp_host: str = Field(default="", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT")
+    smtp_user: str = Field(default="", alias="SMTP_USER")
+    smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
+    # Where contact-form messages are emailed (they are always stored in the database).
+    contact_inbox: str = Field(default="", alias="CONTACT_INBOX")
+    email_from: str = Field(default="Rover <no-reply@localhost>", alias="EMAIL_FROM")
+
+    # GitHub App (least privilege: contents:read, metadata:read, commit statuses:write).
+    github_app_id: str = Field(default="", alias="GITHUB_APP_ID")
+    github_app_slug: str = Field(default="", alias="GITHUB_APP_SLUG")
+    github_app_private_key: str = Field(default="", alias="GITHUB_APP_PRIVATE_KEY")
+    github_webhook_secret: str = Field(default="", alias="GITHUB_WEBHOOK_SECRET")
+    github_api_url: str = Field(default="https://api.github.com", alias="GITHUB_API_URL")
+
+    # "Sign in with GitHub" (an OAuth App, or the GitHub App's client id/secret) and Google.
+    # Callback URLs: {API_URL}/api/auth/oauth/github/callback and .../google/callback
+    github_client_id: str = Field(default="", alias="GITHUB_CLIENT_ID")
+    github_client_secret: str = Field(default="", alias="GITHUB_CLIENT_SECRET")
+    google_client_id: str = Field(default="", alias="GOOGLE_CLIENT_ID")
+    google_client_secret: str = Field(default="", alias="GOOGLE_CLIENT_SECRET")
+    # Optional overrides; default is {API_URL}/api/auth/oauth/<provider>/callback. Must match the
+    # callback registered with GitHub / Google exactly.
+    github_callback_url: str = Field(default="", alias="GITHUB_CALLBACK_URL")
+    google_callback_url: str = Field(default="", alias="GOOGLE_CALLBACK_URL")
+
+    # Public git sources: only these hosts may be cloned (SSRF guard).
+    allowed_git_hosts: str = Field(default="github.com,gitlab.com,bitbucket.org", alias="ALLOWED_GIT_HOSTS")
+
+    # Region this worker host serves (worker) / fallback default region (API). See docs/regions.md.
+    region: str = Field(default="local", alias="ROVER_REGION")
+
+    # Build/runtime plane (worker hosts only).
+    worker_work_dir: str = Field(default="/var/lib/rover/builds", alias="ROVER_WORK_DIR")
+    traefik_routes_dir: str = Field(default="/etc/traefik/dynamic", alias="TRAEFIK_ROUTES_DIR")
+    traefik_container: str = Field(default="rover-traefik", alias="TRAEFIK_CONTAINER")
+    # Container name of the worker itself; joined to service networks for health checks.
+    worker_container: str = Field(default="", alias="ROVER_WORKER_CONTAINER")
+    traefik_cert_resolver: str = Field(default="", alias="TRAEFIK_CERT_RESOLVER")
+    oci_runtime: str = Field(default="", alias="ROVER_OCI_RUNTIME")  # e.g. runsc (gVisor)
+    image_prefix: str = Field(default="rover", alias="ROVER_IMAGE_PREFIX")
+    build_timeout_seconds: int = Field(default=1800, alias="BUILD_TIMEOUT_SECONDS")
+    health_check_timeout_seconds: int = Field(default=120, alias="HEALTH_CHECK_TIMEOUT_SECONDS")
+
+    rate_limit_auth_per_minute: int = Field(default=10, alias="RATE_LIMIT_AUTH_PER_MINUTE")
+    default_plan_slug: str = Field(default="free", alias="DEFAULT_PLAN_SLUG")
+
+    @model_validator(mode="after")
+    def _turso_only(self) -> "Settings":
+        """Refuse to run against anything but Turso/libSQL, so the app can never fall back to a local file."""
+        url = self.database_url.strip()
+        if self.environment == "test":
+            return self
+        if not url:
+            raise ValueError("DATABASE_URL is not set. Put your Turso URL (libsql://<db>-<org>.turso.io) and "
+                             "TURSO_AUTH_TOKEN in backend/.env. Rover does not use a local database.")
+        if not url.startswith(("libsql://", "sqlite+libsql://")) or url.startswith("sqlite+libsql:///"):
+            raise ValueError(f"DATABASE_URL must be a Turso URL (libsql://...), got '{url.split('://')[0]}://...'. "
+                             "Rover does not use a local database. If your shell sets DATABASE_URL or "
+                             "ROVER_DISABLE_DOTENV, remove them (PowerShell: Remove-Item Env:DATABASE_URL, "
+                             "Env:ROVER_DISABLE_DOTENV) and restart.")
+        if not self.turso_auth_token and "auth_token" not in url:
+            raise ValueError("TURSO_AUTH_TOKEN is not set. Add it to backend/.env.")
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def github_configured(self) -> bool:
+        return bool(self.github_app_id and self.github_app_private_key and self.github_webhook_secret)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_git_host_list(self) -> list[str]:
+        return [h.strip().lower() for h in self.allowed_git_hosts.split(",") if h.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

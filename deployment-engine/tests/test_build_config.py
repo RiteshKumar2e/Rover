@@ -1,0 +1,228 @@
+"""Fixture tests for build-configuration detection, monorepo inspection and override resolution."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from rover_engine.builders.dockerfile_gen import BuildSpec, BuildSpecError, render_dockerfile  # noqa: E402
+from rover_engine.runtimes.detect import DictRepo, DirectoryRepo, detect, detect_for_runtime  # noqa: E402
+from rover_engine.runtimes.inspect import files_to_read, inspect  # noqa: E402
+from rover_engine.runtimes.resolve import resolve  # noqa: E402
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def pkg(deps=None, scripts=None, **extra):
+    return json.dumps({"name": "x", "dependencies": deps or {}, "scripts": scripts or {}, **extra})
+
+
+# ---- package managers ------------------------------------------------------------------------
+@pytest.mark.parametrize("lock,install,run_build,start", [
+    ("package-lock.json", "npm ci", "npm run build", "npm start"),
+    ("pnpm-lock.yaml", "pnpm install --frozen-lockfile", "pnpm run build", "pnpm run start"),
+    ("yarn.lock", "yarn install --frozen-lockfile", "yarn build", "yarn start"),
+    ("bun.lock", "bun install --frozen-lockfile", "bun run build", "bun run start"),
+])
+def test_node_package_managers(lock, install, run_build, start):
+    d = detect(DictRepo({"package.json": pkg({"express": "4"}, {"build": "tsc", "start": "node dist/index.js"}), lock: ""}))
+    assert d.runtime == "node" and d.framework == "express"
+    assert d.build_command == f"{install} && {run_build}"
+    assert d.start_command == start
+    assert lock in d.evidence and d.confidence == "high"
+
+
+def test_yarn_berry_and_package_manager_field():
+    d = detect(DictRepo({"package.json": pkg(scripts={"start": "node s.js"}), "yarn.lock": "", ".yarnrc.yml": ""}))
+    assert d.build_command == "yarn install --immutable"
+    d = detect(DictRepo({"package.json": pkg(scripts={"start": "node s.js"}, packageManager="pnpm@9.1.0")}))
+    assert d.package_manager == "pnpm" and "package.json (packageManager)" in d.evidence
+
+
+def test_node_missing_start_script_is_flagged():
+    d = detect(DictRepo({"package.json": pkg({"lodash": "4"}, {"build": "tsc"})}))
+    assert d.runtime == "node" and d.start_command == ""
+    assert d.confidence == "medium" and any("start" in n for n in d.notes)
+
+
+def test_node_entry_file_fallback():
+    d = detect(DictRepo({"package.json": pkg(), "server.js": "require('http')"}))
+    assert d.start_command == "node server.js"
+
+
+# ---- python -------------------------------------------------------------------------------------
+def test_python_uv_and_poetry():
+    uv = detect(DictRepo({"pyproject.toml": '[project]\nname="a"\ndependencies=["fastapi"]', "uv.lock": "",
+                          "main.py": "from fastapi import FastAPI\napi = FastAPI()\n"}))
+    assert uv.package_manager == "uv" and "uv export" in uv.build_command
+    assert uv.start_command.startswith("uvicorn main:api ")
+    po = detect(DictRepo({"pyproject.toml": '[tool.poetry.dependencies]\nflask="3"', "poetry.lock": "",
+                          "app.py": "from flask import Flask\napp = Flask(__name__)\n"}))
+    assert po.package_manager == "poetry" and po.start_command.startswith("gunicorn app:app")
+
+
+def test_python_plain_script_low_confidence():
+    d = detect(DictRepo({"requirements.txt": "requests"}))
+    assert d.runtime == "python" and d.start_command == "" and d.confidence == "low" and not d.http
+
+
+# ---- compiled runtimes (real fixture folders) -----------------------------------------------
+def test_go_fixture():
+    d = detect(DirectoryRepo(FIX / "go"))
+    assert (d.runtime, d.language_version) == ("go", "1.22")
+    assert d.build_command == "go build -o /app/server ./cmd/api" and d.start_command == "/app/server"
+
+
+def test_rust_fixture():
+    d = detect(DirectoryRepo(FIX / "rust"))
+    assert d.runtime == "rust" and d.start_command == "/app/demo" and d.build_command == "cargo build --release"
+
+
+def test_rust_workspace_needs_member():
+    d = detect(DictRepo({"Cargo.toml": '[workspace]\nmembers=["api","cli"]'}))
+    assert d.confidence == "low" and d.start_command == "" and "api" in d.notes[0]
+
+
+@pytest.mark.parametrize("name,tool,jar", [("java-maven", "maven", "target/demo-1.0.0.jar"),
+                                           ("java-gradle", "gradle", "build/libs/demo-1.0.0.jar")])
+def test_java_fixtures(name, tool, jar):
+    d = detect(DirectoryRepo(FIX / name))
+    assert d.runtime == "java" and d.package_manager == tool and d.language_version == "21"
+    assert d.start_command == f"java -jar {jar}"
+
+
+def test_spring_boot_gets_port_flag_and_wrapper():
+    pom = "<project><artifactId>svc</artifactId><version>2.0</version><dependencies>spring-boot-starter-web</dependencies></project>"
+    d = detect(DictRepo({"pom.xml": pom, "mvnw": ""}))
+    assert d.framework == "spring-boot" and d.build_command.startswith("./mvnw ")
+    assert d.start_command == "java -Dserver.port=$PORT -jar target/svc-2.0.jar"
+
+
+# ---- docker / static / unsupported / empty ----------------------------------------------------
+def test_docker_beats_manifests():
+    d = detect(DictRepo({"Dockerfile": "FROM x\nEXPOSE 8000", "package.json": pkg(), "go.mod": "module x"}))
+    assert d.runtime == "docker" and d.port == 8000
+
+
+def test_static_vite_and_plain():
+    v = detect(DictRepo({"package.json": pkg({"vite": "5"}, {"build": "vite build"}), "pnpm-lock.yaml": ""}))
+    assert (v.runtime, v.publish_directory, v.build_command) == ("static", "dist", "pnpm install --frozen-lockfile && pnpm run build")
+    assert detect(DictRepo({"index.html": "<h1>"})).publish_directory == "."
+
+
+def test_unsupported_runtime_is_honest():
+    d = detect(DictRepo({"Gemfile": "gem 'rails'"}))
+    assert d.runtime == "ruby" and d.supported is False and "Dockerfile" in d.notes[0]
+
+
+def test_empty_repository():
+    r = inspect(DictRepo({}))
+    assert r.empty and r.candidates == [] and r.recommended is None
+
+
+def test_no_recognisable_app():
+    r = inspect(DictRepo({"README.md": "hi", "notes/todo.txt": ""}))
+    assert not r.empty and r.candidates == [] and "Dockerfile" in r.notes[0]
+
+
+# ---- monorepos -----------------------------------------------------------------------------------
+def monorepo():
+    return DictRepo({
+        "package.json": pkg(workspaces=["apps/*", "packages/*"], scripts={"build": "turbo build"}),
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n", "turbo.json": "{}",
+        "apps/web/package.json": pkg({"next": "14"}, {"build": "next build", "start": "next start"}),
+        "apps/api/package.json": pkg({"express": "4"}, {"start": "node index.js"}),
+        "packages/ui/package.json": pkg({"react": "18"}),
+        "services/worker/go.mod": "module w\n\ngo 1.22\n", "services/worker/main.go": "package main",
+        "docs/index.html": "<h1>docs</h1>",
+        "apps/web/node_modules/x/package.json": pkg(),
+    })
+
+
+def test_monorepo_candidates_and_ranking():
+    r = inspect(monorepo())
+    roots = [c.root for c in r.candidates]
+    assert r.monorepo and r.workspace_tool == "pnpm"
+    assert "docs" not in roots and not any("node_modules" in x for x in roots)
+    assert set(roots) >= {"apps/web", "apps/api", "services/worker", "packages/ui"}
+    assert r.recommended.root in {"apps/web", "apps/api"}  # not the workspace root, not a library
+    assert roots.index("packages/ui") > roots.index("apps/api")
+    assert roots[-1] == "" or roots.index("") > roots.index("apps/web")  # aggregator root ranks low
+    go = next(c for c in r.candidates if c.root == "services/worker")
+    assert go.detection.build_command == "go build -o /app/server ."
+    web = next(c for c in r.candidates if c.root == "apps/web")
+    # Lockfile is outside the member folder, so install is not frozen but uses the workspace's manager.
+    assert web.detection.build_command == "pnpm install && pnpm run build" and web.detection.package_manager == "pnpm"
+
+
+def test_workspace_dependency_is_flagged():
+    repo = DictRepo({"pnpm-workspace.yaml": "", "package.json": pkg(),
+                     "apps/web/package.json": pkg({"@acme/ui": "workspace:*", "express": "4"}, {"start": "node s.js"})})
+    web = next(c for c in inspect(repo).candidates if c.root == "apps/web")
+    assert web.detection.confidence == "medium" and "@acme/ui" in web.detection.notes[-1]
+
+
+def test_files_to_read_is_bounded_and_skips_ignored():
+    paths = monorepo().paths()
+    wanted = files_to_read(paths)
+    assert "apps/web/package.json" in wanted and "pnpm-workspace.yaml" in wanted
+    assert not any("node_modules" in p for p in wanted)
+
+
+def test_detect_for_runtime_and_invalid_override():
+    repo = DictRepo({"package.json": pkg({"vite": "5"}, {"build": "vite build"})})
+    assert detect_for_runtime(repo, "static").publish_directory == "dist"
+    assert detect_for_runtime(repo, "go") is None  # invalid override: no go.mod
+
+
+# ---- override resolution --------------------------------------------------------------------------
+SAVED = {"runtime": "node", "build_command": "npm ci", "start_command": "npm start", "publish_directory": ""}
+PREV = {"runtime": "node", "build_command": "npm ci", "start_command": "npm start", "publish_directory": ""}
+NEW = {"runtime": "node", "build_command": "pnpm install --frozen-lockfile", "start_command": "pnpm run start",
+       "publish_directory": "", "supported": True}
+
+
+def test_resolve_follows_suggestion_when_not_overridden():
+    r = resolve(SAVED, [], PREV, NEW)
+    assert r.config["build_command"] == NEW["build_command"] and r.config["start_command"] == "pnpm run start"
+    assert ("build_command", "npm ci", NEW["build_command"]) in r.changed
+
+
+def test_resolve_never_touches_overrides():
+    r = resolve({**SAVED, "start_command": "node custom.js"}, ["start_command"], PREV, NEW)
+    assert r.config["start_command"] == "node custom.js" and r.kept_overrides == ["start_command"]
+    empty = resolve({**SAVED, "build_command": ""}, ["build_command"], PREV, NEW)
+    assert empty.config["build_command"] == ""  # an empty override means "no build step"
+
+
+def test_resolve_keeps_legacy_user_values():
+    # Saved before overrides were tracked: differs from the previous suggestion, so it was typed by a user.
+    r = resolve({**SAVED, "start_command": "node legacy.js"}, [], None, NEW)
+    assert r.config["start_command"] == "node legacy.js"
+    filled = resolve({**SAVED, "start_command": ""}, [], None, NEW)
+    assert filled.config["start_command"] == "pnpm run start"
+
+
+def test_resolve_runtime_auto_and_pinned():
+    auto = resolve({"runtime": "auto", "build_command": "", "start_command": ""}, [], None, NEW)
+    assert auto.config["runtime"] == "node" and auto.changed == []
+    pinned = resolve({**SAVED, "runtime": "static"}, ["runtime"], PREV, NEW)
+    assert pinned.config["runtime"] == "static" and pinned.config["build_command"] == "npm ci"
+
+
+# ---- generated Dockerfiles for the new runtimes ----------------------------------------------------
+def test_compiled_runtimes_render_two_stage_non_root():
+    for runtime, start in (("go", "/app/server"), ("rust", "/app/demo"), ("java", "java -jar target/a.jar")):
+        text = render_dockerfile(BuildSpec(runtime=runtime, build_command="make", start_command=start))
+        assert text.count("FROM ") == 2 and "USER rover" in text and "--mount=type=secret,id=rover_env" in text
+    with pytest.raises(BuildSpecError):
+        render_dockerfile(BuildSpec(runtime="go", build_command="go build ."))  # no start command
+
+
+def test_java_build_failure_is_not_masked():
+    text = render_dockerfile(BuildSpec(runtime="java", build_command="mvn package", start_command="java -jar x.jar"))
+    run = next(line for line in text.splitlines() if "mvn package" in line)
+    assert "mvn package && (" in run and "; true" not in run

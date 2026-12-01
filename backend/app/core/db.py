@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+import app.core.libsql_dialect  # noqa: F401  (registers the sqlite+libsql dialect)
+from app.core.config import get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def resolve_database_url(url: str, auth_token: str = "") -> tuple[str, dict]:
+    """Map DATABASE_URL to a SQLAlchemy URL plus driver connect_args.
+
+    Supported:
+      libsql://<db>-<org>.turso.io        Turso (official sqlalchemy-libsql dialect), token from TURSO_AUTH_TOKEN
+      sqlite+libsql://<host>?secure=true  same, explicit dialect form
+      sqlite+libsql:///path/to/file.db    local libSQL file (no server)
+      sqlite:///path/to/file.db           plain SQLite (local development, tests)
+      postgresql+psycopg://...            PostgreSQL
+    The auth token is passed as a connect argument, never embedded in the URL or logged.
+    """
+    if url.startswith("libsql://"):
+        host = url[len("libsql://"):].rstrip("/")
+        sep = "&" if "?" in host else "?"
+        url = f"sqlite+libsql://{host}{'' if 'secure=' in host else sep + 'secure=true'}"
+    if url.startswith("sqlite+libsql://"):
+        return url, ({"auth_token": auth_token} if auth_token else {})
+    if url.startswith("sqlite"):
+        return url, {"check_same_thread": False}
+    return url, {}
+
+
+def is_sqlite_family(url: str) -> bool:
+    return url.startswith(("sqlite", "libsql"))
+
+
+def make_engine(url: str, auth_token: str = "") -> Engine:
+    sa_url, connect_args = resolve_database_url(url, auth_token)
+    kwargs: dict = {"pool_pre_ping": True}
+    if connect_args:
+        kwargs["connect_args"] = connect_args
+    if sa_url.startswith("sqlite+libsql://") and "://" in sa_url and not sa_url.startswith("sqlite+libsql:///"):
+        # Remote Turso: the server closes idle streams, so never reuse a pooled connection for long.
+        kwargs["pool_recycle"] = 30
+    eng = create_engine(sa_url, **kwargs)
+    if is_sqlite_family(url):
+        @event.listens_for(eng, "connect")
+        def _fk_on(dbapi_conn, _):  # SQLite / libSQL enforce foreign keys per connection
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.close()
+    return eng
+
+
+_s = get_settings()
+engine = make_engine(_s.database_url, _s.turso_auth_token)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def get_db() -> Iterator[Session]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

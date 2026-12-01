@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+*.db
+graphify-out/cache/
+*.db.bak
+.env.bak
+backend/*.bak

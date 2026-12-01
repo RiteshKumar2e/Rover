@@ -1,0 +1,151 @@
+from sqlalchemy import select
+
+from app.core.db import SessionLocal
+from app.models import User
+from tests.conftest import latest_token, make_client, register
+
+
+def test_register_creates_personal_org_and_session(client):
+    me = register(client, verify=False)
+    assert me["user"]["email"] == "ada@example.com"
+    assert me["user"]["email_verified"] is False
+    assert me["organizations"][0]["role"] == "owner"
+    assert client.get("/api/auth/me").status_code == 200
+    with SessionLocal() as db:
+        u = db.scalar(select(User))
+        assert u.password_hash.startswith("$argon2")  # never plaintext
+        assert "correct-horse-9" not in u.password_hash
+
+
+def test_duplicate_email_rejected(client):
+    register(client)
+    r = make_client().post("/api/auth/register", json={"email": "ADA@example.com", "password": "another-pass-1"})
+    assert r.status_code == 409
+
+
+def test_weak_password_rejected(client):
+    r = client.post("/api/auth/register", json={"email": "x@example.com", "password": "1234567890"})
+    assert r.status_code == 422
+
+
+def test_login_logout_flow(client):
+    register(client)
+    c = make_client()
+    assert c.post("/api/auth/login", json={"email": "ada@example.com", "password": "wrong-password"}).status_code == 401
+    assert c.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"}).status_code == 200
+    assert c.get("/api/auth/me").status_code == 200
+    assert c.post("/api/auth/logout").status_code == 204
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_session_cookie_is_httponly(client):
+    r = client.post("/api/auth/register", json={"email": "c@example.com", "password": "correct-horse-9"})
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+
+
+def test_csrf_header_required_for_mutations(client):
+    register(client)
+    bare = client.post("/api/auth/logout", headers={"X-Rover-Client": ""})
+    assert bare.status_code == 403
+
+
+def test_email_verification(client):
+    register(client, verify=False)
+    token = latest_token("verify-email")
+    assert client.post("/api/auth/verify-email", json={"token": token}).json()["email_verified"] is True
+    # single use
+    assert client.post("/api/auth/verify-email", json={"token": token}).status_code == 400
+
+
+def test_password_reset_revokes_sessions(client):
+    register(client)
+    other = make_client()
+    other.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"})
+    assert client.post("/api/auth/forgot-password", json={"email": "ada@example.com"}).status_code == 202
+    token = latest_token("reset-password")
+    assert client.post("/api/auth/reset-password", json={"token": token, "password": "new-password-42"}).status_code == 204
+    assert other.get("/api/auth/me").status_code == 401
+    fresh = make_client()
+    assert fresh.post("/api/auth/login", json={"email": "ada@example.com", "password": "new-password-42"}).status_code == 200
+
+
+def test_forgot_password_does_not_reveal_accounts(client):
+    r = client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
+    assert r.status_code == 202
+
+
+def test_auth_rate_limit(client):
+    codes = [client.post("/api/auth/login", json={"email": "a@example.com", "password": "x"}).status_code
+             for _ in range(12)]
+    assert 429 in codes
+
+
+def test_honeypot_blocks_bot_signups(client):
+    r = client.post("/api/auth/register", json={"email": "bot@example.com", "password": "correct-horse-9",
+                                                "website": "http://spam.example"})
+    assert r.status_code == 400
+    assert client.post("/api/auth/login", json={"email": "bot@example.com", "password": "correct-horse-9"}).status_code == 401
+
+
+def test_turnstile_required_when_configured(client, monkeypatch):
+    from app.core.config import get_settings
+    from app.security import antispam
+    monkeypatch.setattr(get_settings(), "turnstile_secret_key", "secret")
+    monkeypatch.setattr(antispam, "VERIFY", lambda token, ip: token == "good")
+    body = {"email": "h@example.com", "password": "correct-horse-9"}
+    assert client.post("/api/auth/register", json=body).status_code == 400
+    assert client.post("/api/auth/register", json={**body, "captcha_token": "bad"}).status_code == 400
+    assert client.post("/api/auth/register", json={**body, "captcha_token": "good"}).status_code == 201
+
+
+def test_https_enforcement(monkeypatch):
+    from app.core.config import get_settings
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(get_settings(), "enforce_https", True)
+    c = TestClient(create_app(), headers={"X-Rover-Client": "web"})
+    r = c.get("/api/plans", headers={"x-forwarded-proto": "http"}, follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"].startswith("https://")
+    ok = c.get("/api/plans", headers={"x-forwarded-proto": "https"})
+    assert ok.status_code == 200 and "max-age" in ok.headers["strict-transport-security"]
+
+
+def test_session_endpoint_is_quiet_when_signed_out(client):
+    r = client.get("/api/auth/session")
+    assert r.status_code == 200 and r.json() == {"authenticated": False, "me": None}
+    register(client)
+    r = client.get("/api/auth/session").json()
+    assert r["authenticated"] is True and r["me"]["user"]["email"] == "ada@example.com"
+
+
+def test_reset_uses_same_password_policy(client):
+    register(client)
+    client.post("/api/auth/forgot-password", json={"email": "ada@example.com"})
+    token = latest_token("reset-password")
+    for weak in ("1234567890", "abcdefghij", "aaaaaaaaa1", " padded-pass-1 "):
+        assert client.post("/api/auth/reset-password", json={"token": token, "password": weak}).status_code == 422, weak
+
+
+def test_change_password(client):
+    register(client)
+    other = make_client()
+    other.post("/api/auth/login", json={"email": "ada@example.com", "password": "correct-horse-9"})
+    bad = client.post("/api/auth/change-password", json={"current_password": "nope", "new_password": "new-password-42"})
+    assert bad.status_code == 400
+    same = client.post("/api/auth/change-password", json={"current_password": "correct-horse-9",
+                                                         "new_password": "correct-horse-9"})
+    assert same.status_code == 400
+    ok = client.post("/api/auth/change-password", json={"current_password": "correct-horse-9",
+                                                       "new_password": "new-password-42"})
+    assert ok.status_code == 204
+    assert client.get("/api/auth/me").status_code == 200      # this session kept
+    assert other.get("/api/auth/me").status_code == 401       # other devices signed out
+
+
+def test_api_timestamps_are_timezone_aware(client):
+    """SQLite drops tzinfo; the API must still emit UTC offsets so browsers don't shift times."""
+    me = register(client)
+    assert me["user"]["created_at"].endswith(("+00:00", "Z"))
+    activity = client.get(f"/api/orgs/{me['organizations'][0]['id']}/overview").json()["recent_activity"]
+    assert all(a["created_at"].endswith(("+00:00", "Z")) for a in activity)

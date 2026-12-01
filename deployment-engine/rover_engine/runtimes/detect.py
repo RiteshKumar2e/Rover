@@ -1,0 +1,479 @@
+"""Modular runtime detection.
+
+Each detector inspects a repository snapshot (a ``RepoView``) rooted at an application directory
+and returns a ``Detection`` or ``None``. Detection only *reads* files; nothing from the repository
+is executed. Add a runtime by writing a detector and registering it in ``DETECTORS``.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tomllib
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Protocol
+
+DEFAULT_PORT = 10000
+# Runtimes Rover can build and run itself (others deploy through a Dockerfile).
+SUPPORTED_RUNTIMES = ("node", "python", "go", "rust", "java", "docker", "static")
+
+
+class RepoView(Protocol):
+    def exists(self, path: str) -> bool: ...
+    def read_text(self, path: str) -> str | None: ...
+    def paths(self) -> list[str]: ...
+
+
+class DirectoryRepo:
+    """RepoView over a checked-out directory (confined to the root)."""
+
+    SKIP = {".git", "node_modules", "vendor", "target", "dist", "build", ".venv", "venv", "__pycache__"}
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+
+    def _safe(self, path: str) -> Path | None:
+        p = (self.root / path).resolve()
+        return p if p == self.root or self.root in p.parents else None
+
+    def exists(self, path: str) -> bool:
+        p = self._safe(path)
+        return bool(p and p.exists())
+
+    def read_text(self, path: str) -> str | None:
+        p = self._safe(path)
+        if not p or not p.is_file() or p.stat().st_size > 1_000_000:
+            return None
+        return p.read_text(encoding="utf-8", errors="replace")
+
+    def paths(self) -> list[str]:
+        out: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            rel = Path(dirpath).relative_to(self.root)
+            dirnames[:] = [d for d in dirnames if d not in self.SKIP and len(rel.parts) < 4]
+            out += [(rel / f).as_posix() for f in filenames]
+            if len(out) > 5000:
+                break
+        return out
+
+
+class DictRepo:
+    """RepoView over an in-memory mapping (GitHub API inspection and tests).
+    ``listing`` may include paths whose content was not fetched (value None)."""
+
+    def __init__(self, files: dict[str, str | None], listing: list[str] | None = None):
+        self.files = files
+        self.listing = listing if listing is not None else list(files)
+
+    def exists(self, path: str) -> bool:
+        return path in self.files or path in self.listing
+
+    def read_text(self, path: str) -> str | None:
+        return self.files.get(path)
+
+    def paths(self) -> list[str]:
+        return self.listing
+
+
+@dataclass
+class Detection:
+    runtime: str
+    framework: str | None = None
+    language_version: str | None = None
+    package_manager: str | None = None
+    build_command: str = ""
+    start_command: str = ""
+    publish_directory: str = ""
+    port: int = DEFAULT_PORT
+    notes: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+    confidence: str = "high"  # high | medium | low
+    supported: bool = True
+    http: bool = True  # False when no web server was found (e.g. a CLI or worker)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _present(repo: RepoView, *names: str) -> list[str]:
+    return [n for n in names if repo.exists(n)]
+
+
+# ---- Docker ---------------------------------------------------------------------------------
+def detect_docker(repo: RepoView) -> Detection | None:
+    text = repo.read_text("Dockerfile")
+    if text is None and not repo.exists("Dockerfile"):
+        return None
+    text = text or ""
+    port = DEFAULT_PORT
+    m = re.search(r"^\s*EXPOSE\s+(\d+)", text, re.MULTILINE | re.IGNORECASE)
+    if m:
+        port = int(m.group(1))
+    args = re.findall(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE | re.IGNORECASE)
+    notes = ["The Dockerfile's CMD/ENTRYPOINT starts the app; no build or start command needed"]
+    if args:
+        notes.append(f"Build arguments declared: {', '.join(args)}")
+    if not m:
+        notes.append(f"No EXPOSE found; Rover will route to port {DEFAULT_PORT} (set PORT in your app)")
+    return Detection(runtime="docker", port=port, notes=notes, evidence=["Dockerfile"])
+
+
+# ---- Node.js ---------------------------------------------------------------------------------
+STATIC_FRAMEWORKS = {"vite": "dist", "react-scripts": "build", "@angular/cli": "dist", "astro": "dist",
+                     "@vue/cli-service": "dist", "@sveltejs/kit": "build", "parcel": "dist"}
+NODE_SERVER_FRAMEWORKS = ("next", "@nestjs/core", "fastify", "express", "koa", "hono", "@remix-run/serve", "nuxt")
+
+
+def _node_pm(repo: RepoView, pkg: dict) -> tuple[str, list[str]]:
+    declared = str(pkg.get("packageManager") or "")
+    for name, lock in (("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock"), ("bun", "bun.lockb"),
+                       ("npm", "package-lock.json")):
+        if repo.exists(lock):
+            return name, [lock]
+    for name in ("pnpm", "yarn", "bun", "npm"):
+        if declared.startswith(name + "@"):
+            return name, ["package.json (packageManager)"]
+    return "npm", []
+
+
+def _node_install(pm: str, repo: RepoView, pkg: dict) -> str:
+    if pm == "pnpm":
+        return "pnpm install --frozen-lockfile" if repo.exists("pnpm-lock.yaml") else "pnpm install"
+    if pm == "yarn":
+        berry = repo.exists(".yarnrc.yml") or re.match(r"yarn@[2-9]", str(pkg.get("packageManager") or ""))
+        if not repo.exists("yarn.lock"):
+            return "yarn install"
+        return "yarn install --immutable" if berry else "yarn install --frozen-lockfile"
+    if pm == "bun":
+        return "bun install --frozen-lockfile" if (repo.exists("bun.lock") or repo.exists("bun.lockb")) else "bun install"
+    return "npm ci" if repo.exists("package-lock.json") else "npm install"
+
+
+def _node_run(pm: str, script: str) -> str:
+    if pm == "npm":
+        return "npm start" if script == "start" else f"npm run {script}"
+    if pm == "yarn":
+        return f"yarn {script}"
+    return f"{pm} run {script}"
+
+
+def detect_node(repo: RepoView, pm_hint: str | None = None) -> Detection | None:
+    """``pm_hint``: package manager of the enclosing workspace (its lockfile sits above this folder)."""
+    raw = repo.read_text("package.json")
+    if raw is None:
+        return None
+    try:
+        pkg = json.loads(raw)
+    except json.JSONDecodeError:
+        return Detection(runtime="node", confidence="low", evidence=["package.json"],
+                         notes=["package.json could not be parsed"])
+    deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+    scripts: dict = pkg.get("scripts", {}) or {}
+    pm, pm_evidence = _node_pm(repo, pkg)
+    if pm_hint and not pm_evidence:
+        pm, pm_evidence = pm_hint, [f"workspace uses {pm_hint}"]
+    evidence = ["package.json", *pm_evidence]
+    workspace_deps = sorted(k for k, v in deps.items() if str(v).startswith("workspace:"))
+    version = (pkg.get("engines") or {}).get("node")
+    if not version and repo.read_text(".nvmrc"):
+        version = repo.read_text(".nvmrc").strip()
+        evidence.append(".nvmrc")
+    install = _node_install(pm, repo, pkg)
+    build = f"{install} && {_node_run(pm, 'build')}" if "build" in scripts else install
+    server = next((f for f in NODE_SERVER_FRAMEWORKS if f in deps), None)
+    static = next((f for f in STATIC_FRAMEWORKS if f in deps), None)
+    evidence += _present(repo, "vite.config.ts", "vite.config.js", "vite.config.mjs", "angular.json", "astro.config.mjs",
+                         "next.config.js", "next.config.mjs", "next.config.ts", "nest-cli.json")
+
+    if static and not server and "start" not in scripts:
+        publish = STATIC_FRAMEWORKS[static]
+        if static == "@angular/cli":
+            try:
+                ang = json.loads(repo.read_text("angular.json") or "{}")
+                project = next(iter(ang.get("projects", {})), None)
+                out = ang["projects"][project]["architect"]["build"]["options"].get("outputPath") if project else None
+                if isinstance(out, str):
+                    publish = out + ("/browser" if "application" in str(ang["projects"][project]["architect"]["build"].get("builder", "")) else "")
+            except (KeyError, TypeError, json.JSONDecodeError, StopIteration):
+                pass
+        notes = [] if "build" in scripts else ["No build script found; the folder is published as-is"]
+        return _workspace_note(workspace_deps, Detection(runtime="static", framework=static, language_version=version, package_manager=pm,
+                         build_command=build if "build" in scripts else "", publish_directory=publish, port=8080,
+                         evidence=evidence, notes=notes))
+
+    notes: list[str] = []
+    if "start" in scripts:
+        start = _node_run(pm, "start")
+    elif server == "next":
+        start, notes = _node_run(pm, "start"), ["Add a \"start\": \"next start\" script to package.json"]
+    elif pkg.get("main") and repo.exists(pkg["main"]):
+        start = f"node {pkg['main']}"
+    else:
+        entry = next((f for f in ("server.js", "index.js", "app.js", "src/index.js", "dist/index.js") if repo.exists(f)), None)
+        start = f"node {entry}" if entry else ""
+        if not entry:
+            notes.append("No start script or entry file found; enter a start command")
+    framework = {"@nestjs/core": "nestjs", "@remix-run/serve": "remix"}.get(server or "", server)
+    return _workspace_note(workspace_deps, Detection(
+        runtime="node", framework=framework, language_version=version, package_manager=pm, build_command=build,
+        start_command=start, evidence=evidence, notes=notes, confidence="high" if start else "medium",
+        http=bool(server) or "start" in scripts))
+
+
+def _workspace_note(workspace_deps: list[str], d: Detection) -> Detection:
+    if workspace_deps:
+        d.confidence = "medium" if d.confidence == "high" else d.confidence
+        d.notes.append(f"Depends on workspace packages ({', '.join(workspace_deps[:3])}). Rover builds only this "
+                       "folder; to include them, use the repository root with a filtered build "
+                       f"(e.g. {d.package_manager or 'pnpm'} --filter <app> build)")
+    return d
+
+
+# ---- Python ----------------------------------------------------------------------------------
+_ENTRY_CANDIDATES = ("main.py", "app.py", "server.py", "application.py", "wsgi.py", "asgi.py", "manage.py",
+                     "app/main.py", "app/__init__.py", "src/main.py", "src/app.py", "api/main.py", "backend/main.py")
+
+
+def _python_deps(repo: RepoView) -> tuple[str, str, str, list[str]]:
+    """(dependency text, install command, package manager, evidence)."""
+    if repo.exists("uv.lock") and repo.exists("pyproject.toml"):
+        return ((repo.read_text("pyproject.toml") or "").lower(),
+                "pip install uv && uv export --frozen --no-dev --no-hashes -o /tmp/requirements.txt && pip install -r /tmp/requirements.txt",
+                "uv", ["pyproject.toml", "uv.lock"])
+    if repo.exists("poetry.lock") and repo.exists("pyproject.toml"):
+        return ((repo.read_text("pyproject.toml") or "").lower(),
+                "pip install poetry poetry-plugin-export && poetry export --without-hashes -o /tmp/requirements.txt && pip install -r /tmp/requirements.txt",
+                "poetry", ["pyproject.toml", "poetry.lock"])
+    if repo.exists("requirements.txt"):
+        return (repo.read_text("requirements.txt") or "").lower(), "pip install -r requirements.txt", "pip", ["requirements.txt"]
+    if repo.exists("Pipfile"):
+        return ((repo.read_text("Pipfile") or "").lower(), "pip install pipenv && pipenv install --system --deploy",
+                "pipenv", ["Pipfile"] + _present(repo, "Pipfile.lock"))
+    if repo.exists("pyproject.toml"):
+        raw = repo.read_text("pyproject.toml") or ""
+        deps = raw
+        try:
+            data = tomllib.loads(raw)
+            deps = " ".join(data.get("project", {}).get("dependencies", []))
+            deps += " " + " ".join((data.get("tool", {}).get("poetry", {}).get("dependencies", {}) or {}).keys())
+        except tomllib.TOMLDecodeError:
+            pass
+        return deps.lower(), "pip install .", "pip", ["pyproject.toml"]
+    if repo.exists("setup.py"):
+        return (repo.read_text("setup.py") or "").lower(), "pip install .", "pip", ["setup.py"]
+    return "", "", "", []
+
+
+def _find_app(repo: RepoView, constructor: str) -> tuple[str, str] | None:
+    """Find `<var> = FastAPI(` / `Flask(` in likely entry files -> (module, variable)."""
+    pattern = re.compile(rf"^\s*(\w+)\s*(?::[^=]+)?=\s*{constructor}\(", re.MULTILINE)
+    for path in _ENTRY_CANDIDATES:
+        text = repo.read_text(path)
+        if text and (m := pattern.search(text)):
+            module = path[:-3].replace("/", ".").removesuffix(".__init__")
+            return module, m.group(1)
+    return None
+
+
+def _guess_app(repo: RepoView) -> str | None:
+    """Fallback when no constructor line was readable: first existing conventional entry file."""
+    for path in ("main.py", "app.py", "app/main.py", "src/main.py", "api/main.py"):
+        if repo.exists(path):
+            return path[:-3].replace("/", ".")
+    return None
+
+
+def detect_python(repo: RepoView) -> Detection | None:
+    if not _present(repo, "requirements.txt", "pyproject.toml", "Pipfile", "setup.py"):
+        return None
+    deps, install, pm, evidence = _python_deps(repo)
+    version = (repo.read_text(".python-version") or "").strip() or None
+    if version:
+        evidence.append(".python-version")
+    rt = (repo.read_text("runtime.txt") or "").strip()
+    if not version and rt.startswith("python-"):
+        version = rt.removeprefix("python-")
+        evidence.append("runtime.txt")
+    port = "${PORT}"
+    if "django" in deps and repo.exists("manage.py"):
+        manage = repo.read_text("manage.py") or ""
+        m = re.search(r"['\"]([\w.]+)\.settings['\"]", manage)
+        evidence.append("manage.py")
+        if m:
+            return Detection(runtime="python", framework="django", language_version=version, package_manager=pm,
+                             build_command=install, evidence=evidence,
+                             start_command=f"gunicorn {m.group(1)}.wsgi:application --bind 0.0.0.0:{port}")
+        return Detection(runtime="python", framework="django", language_version=version, package_manager=pm,
+                         build_command=install, evidence=evidence, confidence="medium",
+                         notes=["Could not read the settings module from manage.py; enter the start command"])
+    if "fastapi" in deps:
+        found = _find_app(repo, "FastAPI")
+        if found:
+            evidence.append(found[0].replace(".", "/") + ".py")
+            return Detection(runtime="python", framework="fastapi", language_version=version, package_manager=pm,
+                             build_command=install, evidence=evidence,
+                             start_command=f"uvicorn {found[0]}:{found[1]} --host 0.0.0.0 --port {port}")
+        if guess := _guess_app(repo):
+            return Detection(runtime="python", framework="fastapi", language_version=version, package_manager=pm,
+                             build_command=install, evidence=evidence + [guess.replace(".", "/") + ".py"],
+                             start_command=f"uvicorn {guess}:app --host 0.0.0.0 --port {port}", confidence="medium",
+                             notes=[f"Assumed the app object is `app` in {guess.replace('.', '/')}.py; check the start command"])
+        return Detection(runtime="python", framework="fastapi", language_version=version, package_manager=pm,
+                         build_command=install, evidence=evidence, confidence="medium",
+                         notes=["FastAPI is a dependency but no `app = FastAPI()` was found in the usual entry files"])
+    if "flask" in deps:
+        found = _find_app(repo, "Flask")
+        if found:
+            evidence.append(found[0].replace(".", "/") + ".py")
+            return Detection(runtime="python", framework="flask", language_version=version, package_manager=pm,
+                             build_command=install, evidence=evidence,
+                             start_command=f"gunicorn {found[0]}:{found[1]} --bind 0.0.0.0:{port}")
+        if guess := _guess_app(repo):
+            return Detection(runtime="python", framework="flask", language_version=version, package_manager=pm,
+                             build_command=install, evidence=evidence + [guess.replace(".", "/") + ".py"],
+                             start_command=f"gunicorn {guess}:app --bind 0.0.0.0:{port}", confidence="medium",
+                             notes=[f"Assumed the app object is `app` in {guess.replace('.', '/')}.py; check the start command"])
+        return Detection(runtime="python", framework="flask", language_version=version, package_manager=pm,
+                         build_command=install, evidence=evidence, confidence="medium",
+                         notes=["Flask is a dependency but no `app = Flask(...)` was found in the usual entry files"])
+    entry = next((f for f in ("main.py", "app.py", "server.py") if repo.exists(f)), None)
+    return Detection(runtime="python", language_version=version, package_manager=pm, build_command=install,
+                     start_command=f"python {entry}" if entry else "", evidence=evidence + ([entry] if entry else []),
+                     confidence="medium" if entry else "low", http=False,
+                     notes=["No web framework found; make sure the app listens on 0.0.0.0:$PORT"]
+                     + ([] if entry else ["No entry file found; enter a start command"]))
+
+
+# ---- Go ----------------------------------------------------------------------------------------
+def detect_go(repo: RepoView) -> Detection | None:
+    mod = repo.read_text("go.mod")
+    if mod is None and not repo.exists("go.mod"):
+        return None
+    mod = mod or ""
+    m = re.search(r"^go\s+(\d+\.\d+)", mod, re.MULTILINE)
+    version = m.group(1) if m else None
+    evidence = ["go.mod", *_present(repo, "go.sum")]
+    mains = sorted({p.rsplit("/", 1)[0] if "/" in p else "." for p in repo.paths()
+                    if p.endswith("main.go") and (p == "main.go" or p.startswith("cmd/"))})
+    pkg = "." if "." in mains else (f"./{mains[0]}" if mains else ".")
+    notes = []
+    if len(mains) > 1:
+        notes.append(f"Several main packages found ({', '.join(mains)}); building {pkg}")
+    if not mains:
+        notes.append("No main.go found at the root or under cmd/; check the build command")
+    return Detection(runtime="go", language_version=version, package_manager="go modules",
+                     build_command=f"go build -o /app/server {pkg}", start_command="/app/server",
+                     evidence=evidence + ([f"{pkg.lstrip('./') or '.'}/main.go".replace("./", "")] if mains else []),
+                     notes=notes, confidence="high" if mains else "medium")
+
+
+# ---- Rust ------------------------------------------------------------------------------------
+def detect_rust(repo: RepoView) -> Detection | None:
+    raw = repo.read_text("Cargo.toml")
+    if raw is None and not repo.exists("Cargo.toml"):
+        return None
+    try:
+        data = tomllib.loads(raw or "")
+    except tomllib.TOMLDecodeError:
+        return Detection(runtime="rust", confidence="low", evidence=["Cargo.toml"], notes=["Cargo.toml could not be parsed"])
+    evidence = ["Cargo.toml", *_present(repo, "Cargo.lock", "rust-toolchain.toml")]
+    bins = [b.get("name") for b in data.get("bin", []) if b.get("name")]
+    name = bins[0] if bins else data.get("package", {}).get("name")
+    if not name:
+        members = data.get("workspace", {}).get("members", [])
+        return Detection(runtime="rust", package_manager="cargo", evidence=evidence, confidence="low", supported=True,
+                         notes=[f"Cargo workspace ({', '.join(members) or 'no members'}); choose a member package"],
+                         build_command="cargo build --release", start_command="")
+    return Detection(runtime="rust", package_manager="cargo", build_command="cargo build --release",
+                     start_command=f"/app/{name}", evidence=evidence,
+                     notes=[f"Runs the `{name}` binary; it must listen on 0.0.0.0:$PORT"])
+
+
+# ---- Java ------------------------------------------------------------------------------------
+def _xml_tag(text: str, tag: str) -> str | None:
+    # first top-level occurrence outside <parent> / <dependencies>
+    body = re.sub(r"<parent>.*?</parent>|<dependencies>.*?</dependencies>|<build>.*?</build>", "", text, flags=re.S)
+    m = re.search(rf"<{tag}>\s*([^<\s]+)\s*</{tag}>", body)
+    return m.group(1) if m else None
+
+
+def detect_java(repo: RepoView) -> Detection | None:
+    pom = repo.read_text("pom.xml")
+    gradle = repo.read_text("build.gradle") or repo.read_text("build.gradle.kts")
+    if pom is None and gradle is None and not _present(repo, "pom.xml", "build.gradle", "build.gradle.kts"):
+        return None
+    spring = "spring-boot" in (pom or "") + (gradle or "")
+    port_flag = "-Dserver.port=$PORT " if spring else ""
+    if pom is not None or repo.exists("pom.xml"):
+        pom = pom or ""
+        artifact, version = _xml_tag(pom, "artifactId"), _xml_tag(pom, "version")
+        final = re.search(r"<finalName>\s*([^<\s]+)\s*</finalName>", pom)
+        jar = f"target/{final.group(1)}.jar" if final else (f"target/{artifact}-{version}.jar" if artifact and version else "")
+        wrapper = repo.exists("mvnw")
+        jv = _xml_tag(pom, "java.version") or _xml_tag(pom, "maven.compiler.release")
+        return Detection(runtime="java", framework="spring-boot" if spring else None, language_version=jv,
+                         package_manager="maven", evidence=["pom.xml"] + (["mvnw"] if wrapper else []),
+                         build_command=f"{'./mvnw' if wrapper else 'mvn'} -B -DskipTests package",
+                         start_command=f"java {port_flag}-jar {jar}" if jar else "",
+                         confidence="high" if jar else "medium",
+                         notes=[] if jar else ["Could not work out the jar name from pom.xml; enter the start command"])
+    gradle = gradle or ""
+    settings = repo.read_text("settings.gradle") or repo.read_text("settings.gradle.kts") or ""
+    m = re.search(r"rootProject\.name\s*=\s*['\"]([^'\"]+)['\"]", settings)
+    v = re.search(r"^version\s*=\s*['\"]([^'\"]+)['\"]", gradle, re.MULTILINE)
+    jar = f"build/libs/{m.group(1)}-{v.group(1)}.jar" if m and v else ""
+    wrapper = repo.exists("gradlew")
+    jv = re.search(r"JavaLanguageVersion\.of\((\d+)\)", gradle)
+    return Detection(runtime="java", framework="spring-boot" if spring else None,
+                     language_version=jv.group(1) if jv else None, package_manager="gradle",
+                     evidence=_present(repo, "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew"),
+                     build_command=f"{'./gradlew' if wrapper else 'gradle'} build -x test --no-daemon",
+                     start_command=f"java {port_flag}-jar {jar}" if jar else "",
+                     confidence="high" if jar else "medium",
+                     notes=[] if jar else ["Could not work out the jar name; set rootProject.name and version or enter the start command"])
+
+
+# ---- Detected but not built natively ----------------------------------------------------------
+def detect_other(repo: RepoView) -> Detection | None:
+    for runtime, manifest in (("ruby", "Gemfile"), ("php", "composer.json"), ("elixir", "mix.exs"), ("dotnet", "global.json")):
+        if repo.exists(manifest):
+            return Detection(runtime=runtime, supported=False, confidence="medium", evidence=[manifest],
+                             notes=[f"{runtime.title()} is detected but Rover cannot build it natively yet; add a Dockerfile"])
+    return None
+
+
+def detect_static(repo: RepoView) -> Detection | None:
+    if repo.exists("index.html"):
+        return Detection(runtime="static", publish_directory=".", port=8080, evidence=["index.html"])
+    return None
+
+
+Detector = Callable[[RepoView], Detection | None]
+# Priority: an explicit Dockerfile wins, then language manifests, then plain static files.
+DETECTORS: list[Detector] = [detect_docker, detect_node, detect_python, detect_go, detect_rust, detect_java,
+                             detect_other, detect_static]
+BY_RUNTIME: dict[str, Detector] = {"docker": detect_docker, "node": detect_node, "python": detect_python,
+                                   "go": detect_go, "rust": detect_rust, "java": detect_java, "static": detect_static}
+
+
+def detect(repo: RepoView) -> Detection | None:
+    for detector in DETECTORS:
+        result = detector(repo)
+        if result is not None:
+            return result
+    return None
+
+
+def detect_for_runtime(repo: RepoView, runtime: str) -> Detection | None:
+    """Suggestions for a runtime the user picked; None when that runtime's files are missing."""
+    if runtime == "static":
+        node = detect_node(repo)
+        if node and node.runtime == "static":
+            return node
+        if node:  # Node project forced to static: build output must be published
+            return Detection(runtime="static", package_manager=node.package_manager, build_command=node.build_command,
+                             publish_directory="dist", port=8080, evidence=node.evidence, confidence="low",
+                             notes=["Set the publish directory to your build output"])
+    fn = BY_RUNTIME.get(runtime)
+    return fn(repo) if fn else None

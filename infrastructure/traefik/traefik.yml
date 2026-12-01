@@ -1,0 +1,39 @@
+# Edge proxy for customer services. Routes are written by the Rover worker into the
+# dynamic directory (file provider) only after a new container passes its health check.
+entryPoints:
+  web:
+    address: ":80"
+  websecure:
+    address: ":443"
+  metrics:
+    address: ":8082"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# Let's Encrypt. Enabled when DEPLOYMENT_URL_SCHEME=https and TRAEFIK_CERT_RESOLVER=le.
+# The email is passed with --certificatesresolvers.le.acme.email (see docker-compose.yml).
+certificatesResolvers:
+  le:
+    acme:
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        entryPoint: web
+
+api:
+  dashboard: false
+
+metrics:
+  prometheus:
+    entryPoint: metrics
+
+accessLog:
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+
+log:
+  level: INFO

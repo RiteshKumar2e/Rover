@@ -1,0 +1,12 @@
+# Keep secrets, local state and heavy folders out of image build contexts.
+# backend/.env holds secrets: it is passed to containers at runtime, never baked into images.
+backend/.env
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/*.db
+**/.pytest_cache
+frontend/dist
+graphify-out
+.git

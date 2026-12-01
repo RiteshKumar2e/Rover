@@ -1,0 +1,168 @@
+"""Docker-based build and runtime operations (build plane + runtime plane).
+
+This module runs on worker hosts that own a Docker daemon. The control-plane API never
+imports it and never has access to the Docker socket.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+
+from rover_engine.orchestration.runner import LineSink, Runner
+from rover_engine.security.profile import HardeningProfile, assert_safe
+
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,127}$")
+
+
+def container_name(service_slug: str) -> str:
+    return f"rover-svc-{service_slug}"
+
+
+@dataclass
+class ContainerStats:
+    cpu_percent: float | None
+    memory_bytes: int | None
+    memory_limit_bytes: int | None
+    net_rx_bytes: int | None
+    net_tx_bytes: int | None
+
+
+_UNITS = {"b": 1, "kb": 1000, "kib": 1024, "mb": 1000**2, "mib": 1024**2, "gb": 1000**3, "gib": 1024**3}
+
+
+def _parse_size(s: str) -> int | None:
+    m = re.match(r"\s*([\d.]+)\s*([a-zA-Z]+)", s)
+    if not m:
+        return None
+    return int(float(m.group(1)) * _UNITS.get(m.group(2).lower(), 1))
+
+
+def parse_stats(line: str) -> ContainerStats:
+    d = json.loads(line)
+    cpu = float(d.get("CPUPerc", "0").rstrip("%") or 0)
+    mem_used, _, mem_lim = d.get("MemUsage", "").partition("/")
+    rx, _, tx = d.get("NetIO", "").partition("/")
+    return ContainerStats(cpu, _parse_size(mem_used), _parse_size(mem_lim), _parse_size(rx), _parse_size(tx))
+
+
+class DockerEngine:
+    def __init__(self, runner: Runner, docker_bin: str = "docker"):
+        self.runner = runner
+        self.docker = docker_bin
+
+    # ---- build plane -------------------------------------------------------------
+    def build_image(self, context_dir: str, dockerfile: str, image_ref: str, *, on_line: LineSink,
+                    build_env_file: str | None, timeout: float, should_cancel=None,
+                    build_args: dict[str, str] | None = None) -> None:
+        if not _NAME_RE.match(image_ref.split("/")[-1].replace(":", "-")):
+            raise ValueError("Invalid image reference")
+        args = [self.docker, "build", "--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref,
+                "--label", "rover.managed=true"]
+        for k, v in (build_args or {}).items():
+            args += ["--build-arg", f"{k}={v}"]
+        if build_env_file:
+            args += ["--secret", f"id=rover_env,src={build_env_file}"]
+        args.append(context_dir)
+        env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+        res = self.runner.run(args, on_line=on_line, timeout=timeout, should_cancel=should_cancel, env=env)
+        if res.returncode != 0:
+            raise RuntimeError(f"Image build failed (exit {res.returncode})")
+
+    # ---- runtime plane -----------------------------------------------------------
+    def ensure_network(self, network: str, attach: list[str]) -> None:
+        """One bridge network per service isolates tenants from each other. Only the proxy
+        (and the health-checking worker) are attached; control-plane networks never are."""
+        res = self.runner.run([self.docker, "network", "inspect", network], timeout=30, capture=True)
+        if res.returncode != 0:
+            created = self.runner.run([self.docker, "network", "create", "--driver", "bridge",
+                                       "--label", "rover.managed=true", network], timeout=30, capture=True)
+            if created.returncode != 0 and "already exists" not in created.output:
+                raise RuntimeError(f"Could not create network {network}: {created.output}")
+        for container in attach:
+            out = self.runner.run([self.docker, "network", "connect", network, container], timeout=30, capture=True)
+            if out.returncode != 0 and "already exists" not in out.output and "endpoint with name" not in out.output:
+                raise RuntimeError(f"Could not attach {container} to {network}: {out.output}")
+
+    def remove_network(self, network: str, detach: list[str]) -> None:
+        for container in detach:
+            self.runner.run([self.docker, "network", "disconnect", "-f", network, container], timeout=30, capture=True)
+        self.runner.run([self.docker, "network", "rm", network], timeout=30, capture=True)
+
+    def run_container(self, *, name: str, image_ref: str, env: dict[str, str], service_slug: str,
+                      profile: HardeningProfile, labels: dict[str, str] | None = None,
+                      on_line: LineSink) -> str:
+        labels = {**(labels or {}), "rover.managed": "true", "rover.service": service_slug}
+        fd, env_path = tempfile.mkstemp(prefix="rover-env-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                for k, v in env.items():
+                    if "\n" in v:
+                        raise ValueError(f"Environment variable {k} contains a newline, which is not supported")
+                    fh.write(f"{k}={v}\n")
+            hardening = profile.run_args()
+            args = [self.docker, "run", "-d", "--name", name, "--hostname", service_slug, "--env-file", env_path,
+                    *hardening]
+            for k, v in labels.items():
+                args += ["--label", f"{k}={v}"]
+            args.append(image_ref)
+            assert_safe(args)
+            res = self.runner.run(args, on_line=None, timeout=120, capture=True)
+            if res.returncode != 0:
+                on_line(res.output)
+                raise RuntimeError("Container failed to start")
+            return res.output.strip().splitlines()[-1]
+        finally:
+            try:
+                os.remove(env_path)
+            except OSError:
+                pass
+
+    def remove_container(self, name: str) -> None:
+        self.runner.run([self.docker, "rm", "-f", name], timeout=60, capture=True)
+
+    def stop_container(self, name: str) -> None:
+        self.runner.run([self.docker, "stop", "-t", "10", name], timeout=60, capture=True)
+
+    def start_container(self, name: str) -> bool:
+        return self.runner.run([self.docker, "start", name], timeout=60, capture=True).returncode == 0
+
+    def restart_container(self, name: str) -> bool:
+        return self.runner.run([self.docker, "restart", "-t", "10", name], timeout=90, capture=True).returncode == 0
+
+    def rename_container(self, old: str, new: str) -> None:
+        self.runner.run([self.docker, "rename", old, new], timeout=30, capture=True)
+
+    def inspect_state(self, name: str) -> dict | None:
+        res = self.runner.run([self.docker, "inspect", "--format", "{{json .State}}|{{.RestartCount}}", name],
+                              timeout=30, capture=True)
+        if res.returncode != 0 or "|" not in res.output:
+            return None
+        state, _, restarts = res.output.strip().rpartition("|")
+        data = json.loads(state)
+        data["RestartCount"] = int(restarts or 0)
+        return data
+
+    def container_ip(self, name: str, network: str) -> str | None:
+        fmt = "{{(index .NetworkSettings.Networks \"" + network + "\").IPAddress}}"
+        res = self.runner.run([self.docker, "inspect", "--format", fmt, name], timeout=30, capture=True)
+        ip = res.output.strip()
+        return ip or None if res.returncode == 0 else None
+
+    def stats(self, name: str) -> ContainerStats | None:
+        res = self.runner.run([self.docker, "stats", "--no-stream", "--format", "{{json .}}", name],
+                              timeout=30, capture=True)
+        if res.returncode != 0 or not res.output.strip():
+            return None
+        return parse_stats(res.output.strip().splitlines()[-1])
+
+    def logs_since(self, name: str, since: str | None, on_line: LineSink) -> None:
+        args = [self.docker, "logs", "--timestamps"]
+        if since:
+            args += ["--since", since]
+        else:
+            args += ["--tail", "200"]
+        args.append(name)
+        self.runner.run(args, on_line=on_line, timeout=30)

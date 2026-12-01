@@ -1,0 +1,176 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from rover_engine.builders.dockerfile_gen import (BuildSpec, BuildSpecError, env_file_for_build,  # noqa: E402
+                                                  render_dockerfile)
+from rover_engine.orchestration.docker_runtime import DockerEngine, parse_stats  # noqa: E402
+from rover_engine.orchestration.runner import CommandResult  # noqa: E402
+from rover_engine.routing.traefik import dynamic_config, generated_hostname, router_labels  # noqa: E402
+from rover_engine.runtimes.detect import DictRepo, detect  # noqa: E402
+from rover_engine.security.profile import HardeningProfile, ResourceLimits, assert_safe  # noqa: E402
+from rover_engine.security.urls import UnsafeURLError, validate_git_url  # noqa: E402
+
+
+# ---- runtime detection ------------------------------------------------------------------
+def pkg(deps=None, scripts=None, **extra):
+    return json.dumps({"dependencies": deps or {}, "scripts": scripts or {}, **extra})
+
+
+def test_detect_express_with_pnpm():
+    d = detect(DictRepo({"package.json": pkg({"express": "^4"}, {"start": "node server.js", "build": "tsc"}),
+                         "pnpm-lock.yaml": ""}))
+    assert d.runtime == "node" and d.framework == "express" and d.package_manager == "pnpm"
+    assert d.build_command == "pnpm install --frozen-lockfile && pnpm run build"
+    assert d.start_command == "pnpm run start"
+
+
+def test_detect_nestjs_and_node_version():
+    d = detect(DictRepo({"package.json": pkg({"@nestjs/core": "10"}, {"start": "nest start"}, engines={"node": ">=20"}),
+                         "package-lock.json": ""}))
+    assert d.framework == "nestjs" and d.language_version == ">=20" and d.build_command == "npm ci"
+
+
+def test_detect_vite_static_site():
+    d = detect(DictRepo({"package.json": pkg({"vite": "5", "react": "18"}, {"build": "vite build"})}))
+    assert d.runtime == "static" and d.publish_directory == "dist" and d.build_command.endswith("npm run build")
+
+
+def test_detect_fastapi_flask_django():
+    fa = detect(DictRepo({"requirements.txt": "fastapi\nuvicorn", "app/main.py": ""}))
+    assert fa.framework == "fastapi" and "uvicorn app.main:app" in fa.start_command
+    fl = detect(DictRepo({"requirements.txt": "Flask==3", "app.py": ""}))
+    assert fl.framework == "flask" and fl.start_command.startswith("gunicorn app:app")
+    dj = detect(DictRepo({"requirements.txt": "Django", "manage.py":
+                          "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')"}))
+    assert dj.framework == "django" and "mysite.wsgi:application" in dj.start_command
+
+
+def test_detect_pyproject_and_version():
+    d = detect(DictRepo({"pyproject.toml": '[project]\nname="x"\ndependencies=["fastapi>=0.1"]',
+                         ".python-version": "3.11"}))
+    assert d.framework == "fastapi" and d.language_version == "3.11" and d.build_command == "pip install ."
+
+
+def test_dockerfile_wins_and_reads_expose():
+    d = detect(DictRepo({"Dockerfile": "FROM node\nARG TOKEN\nEXPOSE 3000\n", "package.json": pkg()}))
+    assert d.runtime == "docker" and d.port == 3000 and any("TOKEN" in n for n in d.notes)
+
+
+def test_plain_static_and_unknown():
+    assert detect(DictRepo({"index.html": "<html>"})).runtime == "static"
+    assert detect(DictRepo({"README.md": "x"})) is None
+
+
+# ---- Dockerfile generation ---------------------------------------------------------------
+def test_node_dockerfile_non_root_and_secret_mount():
+    df = render_dockerfile(BuildSpec("node", "npm ci && npm run build", "npm start", port=10000))
+    assert "USER rover" in df and "--mount=type=secret,id=rover_env" in df
+    assert 'CMD ["/bin/sh", "-c", "npm start"]' in df
+    assert df.index("USER rover") < df.index("RUN --mount")  # build runs unprivileged
+
+
+def test_commands_cannot_inject_instructions():
+    with pytest.raises(BuildSpecError):
+        render_dockerfile(BuildSpec("node", "npm ci\nCOPY /etc/shadow /x"))
+    df = render_dockerfile(BuildSpec("python", 'pip install -r r.txt; echo "quoted"', "python app.py"))
+    assert '\\"quoted\\"' in df  # JSON-escaped in exec form
+
+
+def test_static_dockerfile_and_publish_dir_guard():
+    df = render_dockerfile(BuildSpec("static", "npm run build", publish_directory="dist"))
+    assert "nginx-unprivileged" in df and "COPY --from=build /app/dist/" in df
+    with pytest.raises(BuildSpecError):
+        render_dockerfile(BuildSpec("static", "", publish_directory="../secrets"))
+
+
+def test_build_env_file_quoting():
+    out = env_file_for_build({"A": "it's", "BAD-KEY": "x", "B": "$(rm -rf /)"})
+    assert "export A='it'\"'\"'s'" in out and "BAD-KEY" not in out and "export B='$(rm -rf /)'" in out
+
+
+# ---- security profile -------------------------------------------------------------------
+def test_hardening_args():
+    args = HardeningProfile(limits=ResourceLimits(memory_mb=512, cpu_millicores=500), network="rover-net-x").run_args()
+    for expected in ("--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--memory=512m", "--cpus=0.500",
+                     "--pids-limit=256", "--read-only", "--user=10001:10001", "--network=rover-net-x"):
+        assert expected in args
+    assert not any(a.startswith("--privileged") or a.startswith("--cap-add") for a in args)
+
+
+def test_sandboxed_runtime_flag():
+    assert "--runtime=runsc" in HardeningProfile(oci_runtime="runsc").run_args()
+
+
+@pytest.mark.parametrize("bad", ["--privileged", "--cap-add=SYS_ADMIN", "-v=/var/run/docker.sock:/s",
+                                 "--network=host", "--pid=host"])
+def test_assert_safe_blocks_dangerous_flags(bad):
+    with pytest.raises(ValueError):
+        assert_safe(["docker", "run", bad, "img"])
+
+
+# ---- URL validation ----------------------------------------------------------------------
+@pytest.mark.parametrize("url", ["http://github.com/a/b", "https://10.0.0.1/a/b", "https://localhost/a/b",
+                                 "https://github.com/a", "https://u:p@github.com/a/b", "https://github.com/a/b?x=1",
+                                 "https://evil.com/a/b", "ssh://git@github.com/a/b"])
+def test_unsafe_urls(url):
+    with pytest.raises(UnsafeURLError):
+        validate_git_url(url, ["github.com"], resolve=False)
+
+
+def test_safe_url_normalized():
+    assert validate_git_url("https://github.com/acme/api/", ["github.com"], resolve=False) == (
+        "https://github.com/acme/api.git", "acme/api")
+
+
+# ---- routing -----------------------------------------------------------------------------
+def test_generated_hostname_and_route_config():
+    assert generated_hostname("api", "onrover.com") == "api.onrover.com"
+    cfg = dynamic_config("api", ["api.onrover.com", "app.example.com"], "http://rover-svc-api-1:10000",
+                         tls=True, cert_resolver="le")
+    assert "Host(`api.onrover.com`) || Host(`app.example.com`)" in cfg
+    assert "certResolver: le" in cfg and "entryPoints: [websecure]" in cfg
+    assert 'url: "http://rover-svc-api-1:10000"' in cfg
+    assert "redirectScheme:" in cfg and "scheme: https" in cfg  # HTTP is redirected when TLS is on
+    assert "redirectScheme" not in dynamic_config("api", ["api.onrover.com"], "http://a:1", tls=False)
+
+
+def test_route_config_rejects_injection():
+    with pytest.raises(ValueError):
+        dynamic_config("api", ["evil.com`) || Host(`x"], "http://a:1")
+    with pytest.raises(ValueError):
+        dynamic_config("api", ["a.example.com"], "http://169.254.169.254/latest")
+    labels = router_labels("api", ["api.onrover.com"], 8080, "net")
+    assert labels["traefik.http.services.svc-api.loadbalancer.server.port"] == "8080"
+
+
+# ---- docker engine (fake runner) ---------------------------------------------------------
+class FakeRunner:
+    def __init__(self):
+        self.calls = []
+
+    def run(self, args, **kw):
+        self.calls.append(args)
+        if args[1] == "run":
+            return CommandResult(0, "abc123")
+        return CommandResult(0, "")
+
+
+def test_run_container_uses_env_file_and_hardening():
+    runner = FakeRunner()
+    DockerEngine(runner).run_container(name="rover-svc-api-1", image_ref="rover/api:1",
+                                       env={"SECRET": "hunter2"}, service_slug="api",
+                                       profile=HardeningProfile(network="rover-net-api"), on_line=print)
+    args = runner.calls[0]
+    assert "--env-file" in args and "hunter2" not in " ".join(args)  # secrets not on the command line
+    assert "--cap-drop=ALL" in args and "--read-only" in args
+
+
+def test_parse_stats():
+    s = parse_stats(json.dumps({"CPUPerc": "12.5%", "MemUsage": "100MiB / 512MiB", "NetIO": "1.5kB / 2MB"}))
+    assert s.cpu_percent == 12.5 and s.memory_bytes == 100 * 1024**2 and s.memory_limit_bytes == 512 * 1024**2
+    assert s.net_rx_bytes == 1500 and s.net_tx_bytes == 2_000_000

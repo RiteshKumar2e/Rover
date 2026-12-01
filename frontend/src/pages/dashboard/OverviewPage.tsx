@@ -1,0 +1,101 @@
+import { useQuery } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Grid } from '@astryxdesign/core/Grid'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Link } from '@astryxdesign/core/Link'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Text } from '@astryxdesign/core/Text'
+import { Timestamp } from '@astryxdesign/core/Timestamp'
+import { VStack } from '@astryxdesign/core/VStack'
+import { useOrgId } from '../../app/session'
+import { PageHeader } from '../../components/PageHeader'
+import { QueryState } from '../../components/QueryState'
+import { ServiceStatusLabel } from '../../components/Status'
+import { UsageGrid } from '../../features/UsageMeters'
+import { DeploymentsTable } from '../../features/service/DeploymentsTable'
+import { get } from '../../services/api'
+import { actionLabel } from '../../services/format'
+import type { Overview } from '../../types/api'
+import { usePageMeta } from '../../hooks/usePageMeta'
+
+function Stat({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
+  return (
+    <Card>
+      <VStack gap={1}>
+        <Text type="supporting">{label}</Text>
+        <Text size="3xl" weight="semibold" hasTabularNumbers>{value}</Text>
+        {hint ? <Text type="supporting">{hint}</Text> : null}
+      </VStack>
+    </Card>
+  )
+}
+
+export function OverviewPage() {
+  usePageMeta('Overview')
+  const orgId = useOrgId()
+  const overview = useQuery({ queryKey: ['overview', orgId], queryFn: () => get<Overview>(`/api/orgs/${orgId}/overview`),
+    refetchInterval: 15_000 })
+  return (
+    <VStack gap={6}>
+      <PageHeader title="Overview" actions={<Button label="New service" variant="primary" icon={<Icon icon={Plus} />} href="/dashboard/services/new" />} />
+      <QueryState query={overview} rows={4}>
+        {(o) => (
+          <VStack gap={6}>
+            <Grid columns={{ minWidth: 200 }} gap={4}>
+              <Stat label="Active services" value={o.services.live} hint={`${o.services.total} total`} />
+              <Stat label="Total deployments" value={o.deployments.total} />
+              <Stat label="Failed deployments" value={o.deployments.failed_this_period} hint="This billing period" />
+            </Grid>
+            <VStack gap={3}>
+              <Heading level={2}>Usage this period</Heading>
+              <Text type="supporting">
+                <Timestamp value={o.period.start} format="date" /> – <Timestamp value={o.period.end} format="date" />
+              </Text>
+              <UsageGrid lines={o.usage} keys={['instance_hours', 'bandwidth_gb', 'build_minutes']} />
+            </VStack>
+            <Grid columns={{ minWidth: 340 }} gap={4}>
+              <Card>
+                <VStack gap={3}>
+                  <Heading level={3}>Service health</Heading>
+                  {o.service_health.length === 0 ? (
+                    <EmptyState isCompact title="No services yet" description="Create a service to deploy your first app."
+                      actions={<Button label="New service" size="sm" href="/dashboard/services/new" />} />
+                  ) : (
+                    <List hasDividers density="compact">
+                      {o.service_health.map((s) => (
+                        <ListItem key={s.id} label={s.name} href={`/dashboard/services/${s.id}`}
+                          endContent={<ServiceStatusLabel status={s.status} />} />
+                      ))}
+                    </List>
+                  )}
+                </VStack>
+              </Card>
+              <Card>
+                <VStack gap={3}>
+                  <Heading level={3}>Recent activity</Heading>
+                  {o.recent_activity.length === 0 ? <Text color="secondary">No activity in the last 30 days.</Text> : (
+                    <List density="compact">
+                      {o.recent_activity.map((a) => (
+                        <ListItem key={a.id} label={actionLabel(a.action)}
+                          endContent={<Timestamp value={a.created_at} format="relative_short" />} />
+                      ))}
+                    </List>
+                  )}
+                </VStack>
+              </Card>
+            </Grid>
+            <VStack gap={3}>
+              <Heading level={2}>Recent deployments</Heading>
+              <DeploymentsTable deployments={o.recent_deployments} showService />
+              <Link href="/dashboard/deployments">All deployments</Link>
+            </VStack>
+          </VStack>
+        )}
+      </QueryState>
+    </VStack>
+  )
+}

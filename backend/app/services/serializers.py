@@ -1,0 +1,59 @@
+"""Model -> API dict conversion. Secrets are never included."""
+from __future__ import annotations
+
+from app.core.config import get_settings
+from app.models import Deployment, Domain, Service
+
+
+def service_url(svc: Service) -> str:
+    s = get_settings()
+    return f"{s.deployment_url_scheme}://{svc.slug}.{s.deployment_base_domain}"
+
+
+def service_dict(svc: Service) -> dict:
+    cfg = svc.configuration
+    repo = svc.repository
+    return {
+        "id": svc.id, "organization_id": svc.organization_id, "project_id": svc.project_id,
+        "name": svc.name, "slug": svc.slug, "kind": svc.kind, "status": svc.status, "region": svc.region,
+        "instance_type": svc.instance_type, "auto_deploy": svc.auto_deploy,
+        "current_deployment_id": svc.current_deployment_id, "url": service_url(svc),
+        "container_started_at": svc.container_started_at, "last_active_at": svc.last_active_at,
+        "created_at": svc.created_at, "updated_at": svc.updated_at,
+        "config": None if cfg is None else {
+            "runtime": cfg.runtime, "root_directory": cfg.root_directory, "build_command": cfg.build_command,
+            "start_command": cfg.start_command, "publish_directory": cfg.publish_directory,
+            "dockerfile_path": cfg.dockerfile_path, "port": cfg.port, "health_check_path": cfg.health_check_path,
+            "overridden_fields": list(cfg.overridden_fields or []), "detection": cfg.detection,
+            "detected_commit_sha": cfg.detected_commit_sha, "detected_at": cfg.detected_at,
+        },
+        "repository": None if repo is None else {
+            "provider": repo.provider, "repo_full_name": repo.repo_full_name, "branch": repo.branch,
+            "url": repo.clone_url.removesuffix(".git"),
+        },
+    }
+
+
+def deployment_dict(d: Deployment, service_name: str | None = None) -> dict:
+    return {
+        "id": d.id, "service_id": d.service_id, "service_name": service_name, "trigger": d.trigger,
+        "status": d.status, "build_status": d.build_status, "branch": d.branch, "commit_sha": d.commit_sha,
+        "commit_message": d.commit_message, "image_ref": d.image_ref, "error_message": d.error_message,
+        "rollback_of_id": d.rollback_of_id, "region": d.region, "cancel_requested": d.cancel_requested,
+        "created_at": d.created_at, "started_at": d.started_at, "completed_at": d.completed_at,
+    }
+
+
+def domain_dict(d: Domain) -> dict:
+    s = get_settings()
+    instructions = None
+    if d.kind == "custom":
+        instructions = {
+            "txt_record": {"name": f"_rover-challenge.{d.hostname}", "value": d.verification_token},
+            "cname_record": {"name": d.hostname, "value": s.custom_domain_target or None},
+        }
+    return {
+        "id": d.id, "service_id": d.service_id, "hostname": d.hostname, "kind": d.kind,
+        "verified": d.verified_at is not None, "verified_at": d.verified_at, "last_checked_at": d.last_checked_at,
+        "certificate_status": d.certificate_status, "dns_instructions": instructions, "created_at": d.created_at,
+    }

@@ -1,0 +1,132 @@
+"""Creating deployments and lifecycle jobs (control plane side)."""
+from __future__ import annotations
+
+import re
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Deployment, DeploymentEvent, Service, WorkerJob
+from app.services import state_machine as sm
+from app.services.audit import audit
+from app.services.quotas import QuotaExceeded, check_can_run
+from app.services.regions import require_deployable
+from app.workers.queue import QueueUnavailable, enqueue
+
+
+def slugify(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "service"
+
+
+def unique_service_slug(db: Session, name: str) -> str:
+    base = slugify(name)
+    slug, n = base, 1
+    while db.scalar(select(Service.id).where(Service.slug == slug)):
+        n += 1
+        slug = f"{base}-{n}"
+    return slug
+
+
+def config_snapshot(svc: Service) -> dict:
+    cfg, repo = svc.configuration, svc.repository
+    return {
+        "runtime": cfg.runtime, "root_directory": cfg.root_directory, "build_command": cfg.build_command,
+        "start_command": cfg.start_command, "publish_directory": cfg.publish_directory,
+        "dockerfile_path": cfg.dockerfile_path, "port": cfg.port, "health_check_path": cfg.health_check_path,
+        "overridden_fields": list(cfg.overridden_fields or []), "detection": cfg.detection,
+        "repo": None if repo is None else {"provider": repo.provider, "clone_url": repo.clone_url,
+                                           "repo_full_name": repo.repo_full_name,
+                                           "installation_id": repo.installation_id},
+    }
+
+
+def _dispatch(db: Session, dep: Deployment, kind: str, payload: dict) -> None:
+    job = WorkerJob(kind=kind, deployment_id=dep.id, service_id=dep.service_id, payload=payload)
+    db.add(job)
+    db.commit()
+    try:
+        enqueue(kind, region=dep.region, job_id=job.id, deployment_id=dep.id)
+    except QueueUnavailable as exc:
+        db.refresh(dep)
+        if dep.status == sm.QUEUED:
+            sm.transition(db, dep, sm.FAILED, f"Could not hand off to the build plane: {exc}")
+        job.status, job.error = "failed", str(exc)
+        svc = db.get(Service, dep.service_id)
+        if svc and svc.status == "deploying":
+            svc.status = "failed"
+        db.commit()
+
+
+def create_deployment(db: Session, svc: Service, *, trigger: str, actor_id: str | None,
+                      commit_sha: str | None = None, commit_message: str | None = None,
+                      rollback_of: Deployment | None = None) -> Deployment:
+    if svc.status == "suspended":
+        raise HTTPException(409, "Service is suspended")
+    if svc.repository is None:
+        raise HTTPException(409, "Service has no source repository")
+    require_deployable(db, svc.region)  # never falls back to another region
+    try:
+        check_can_run(db, svc.organization_id)
+    except QuotaExceeded as exc:
+        raise HTTPException(402, str(exc)) from exc
+
+    # Older queued deployments of this service will never run once a newer one exists.
+    for old in db.scalars(select(Deployment).where(Deployment.service_id == svc.id,
+                                                   Deployment.status == sm.QUEUED)):
+        sm.transition(db, old, sm.SUPERSEDED, "A newer deployment was queued")
+
+    snapshot = rollback_of.config_snapshot if rollback_of else config_snapshot(svc)
+    dep = Deployment(
+        service_id=svc.id, organization_id=svc.organization_id, created_by_id=actor_id, trigger=trigger,
+        branch=rollback_of.branch if rollback_of else svc.repository.branch,
+        commit_sha=rollback_of.commit_sha if rollback_of else commit_sha,
+        commit_message=rollback_of.commit_message if rollback_of else commit_message,
+        rollback_of_id=rollback_of.id if rollback_of else None,
+        image_ref=rollback_of.image_ref if rollback_of else None,
+        build_status="skipped" if rollback_of else "pending",
+        region=svc.region,
+        config_snapshot=snapshot,
+    )
+    db.add(dep)
+    db.flush()
+    message = (f"Rollback to deployment {rollback_of.id[:8]}" if rollback_of
+               else f"Triggered by {trigger.replace('_', ' ')}")
+    db.add(DeploymentEvent(deployment_id=dep.id, from_status=None, to_status=sm.QUEUED, message=message))
+    svc.status = "deploying"
+    audit(db, f"deployment.{trigger}", org_id=svc.organization_id, actor_id=actor_id,
+          target_type="deployment", target_id=dep.id, service_id=svc.id)
+    _dispatch(db, dep, "build_and_deploy", {"rollback": bool(rollback_of)})
+    return dep
+
+
+def cancel_deployment(db: Session, dep: Deployment, actor_id: str) -> Deployment:
+    if dep.status not in sm.IN_PROGRESS:
+        raise HTTPException(409, f"Deployment is already {dep.status}")
+    if dep.status == sm.QUEUED:
+        sm.transition(db, dep, sm.CANCELLED, "Cancelled before the build started")
+        svc = db.get(Service, dep.service_id)
+        if svc and svc.status == "deploying":
+            svc.status = "live" if svc.current_deployment_id else "created"
+    else:
+        # The worker checks this flag between steps and stops the running build.
+        dep.cancel_requested = True
+    audit(db, "deployment.cancel", org_id=dep.organization_id, actor_id=actor_id, target_type="deployment",
+          target_id=dep.id)
+    db.commit()
+    return dep
+
+
+def lifecycle_job(db: Session, svc: Service, kind: str, actor_id: str) -> None:
+    """stop_service | start_service | restart_service, executed by the runtime plane."""
+    job = WorkerJob(kind=kind, service_id=svc.id, payload={})
+    db.add(job)
+    audit(db, f"service.{kind.removesuffix('_service')}", org_id=svc.organization_id, actor_id=actor_id,
+          target_type="service", target_id=svc.id)
+    db.commit()
+    try:
+        enqueue(kind, region=svc.region, job_id=job.id, service_id=svc.id)
+    except QueueUnavailable as exc:
+        job.status, job.error = "failed", str(exc)
+        db.commit()
+        raise HTTPException(503, str(exc)) from exc
