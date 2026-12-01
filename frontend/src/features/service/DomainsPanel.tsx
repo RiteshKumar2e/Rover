@@ -18,6 +18,7 @@ import type { Domain } from '../../types/api'
 
 const CERT: Record<Domain['certificate_status'], [string, 'success' | 'warning' | 'neutral' | 'error' | 'info']> = {
   issued: ['Certificate issued', 'success'],
+  edge: ['HTTPS by Cloudflare', 'success'],
   requested: ['Certificate requested (Let’s Encrypt)', 'info'],
   pending: ['Certificate pending', 'info'],
   awaiting_verification: ['Awaiting DNS verification', 'warning'],

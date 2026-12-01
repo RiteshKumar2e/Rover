@@ -46,7 +46,7 @@ services:
   # Persistent, named tunnel (token from the Cloudflare dashboard). Separate from the "tunnel" profile's
   # temporary Quick Tunnel in docker-compose.yml; run one or the other.
   edge-tunnel:
-    image: cloudflare/cloudflared:2025.4.0
+    image: cloudflare/cloudflared:2026.11.2
     command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
     environment:
       # Never commit this. It lives in backend/.env (git-ignored) as CLOUDFLARE_TUNNEL_TOKEN.

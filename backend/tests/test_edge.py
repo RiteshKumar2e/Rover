@@ -55,3 +55,19 @@ def test_cf_connecting_ip_only_when_trusted(monkeypatch):
     monkeypatch.setattr(s, "trust_cloudflare_headers", True)
     assert ratelimit.client_ip(_req({"cf-connecting-ip": "203.0.113.9"})) == "203.0.113.9"
     assert ratelimit.client_ip(_req({})) == "172.18.0.5"
+
+
+def test_generated_domain_moves_to_the_new_base_domain(user, jobs, monkeypatch):
+    from tests.conftest import make_project, service_payload
+    c = user["client"]
+    svc = c.post("/api/services", json=service_payload(make_project(c, user["org_id"])["id"])).json()
+    before = c.get(f"/api/services/{svc['id']}/domains").json()
+    assert before[0]["hostname"].endswith(".onrover.test")  # created under the old base domain
+    s = get_settings()
+    monkeypatch.setattr(s, "deployment_base_domain", "riteshkr.xyz")
+    monkeypatch.setattr(s, "deployment_url_scheme", "https")
+    monkeypatch.setattr(s, "edge_tls_terminated", True)
+    assert pipeline.sync_generated_domains() == 2  # hostname + HTTPS status
+    after = c.get(f"/api/services/{svc['id']}/domains").json()
+    assert after[0]["hostname"] == f"{svc['slug']}.riteshkr.xyz" and after[0]["certificate_status"] == "edge"
+    assert pipeline.sync_generated_domains() == 0  # idempotent

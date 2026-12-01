@@ -164,7 +164,7 @@ export interface Domain {
   verified: boolean
   verified_at: string | null
   last_checked_at: string | null
-  certificate_status: 'requested' | 'not_configured' | 'awaiting_verification' | 'pending' | 'issued' | 'failed'
+  certificate_status: 'requested' | 'not_configured' | 'awaiting_verification' | 'pending' | 'issued' | 'failed' | 'edge'
   dns_instructions: {
     txt_record: { name: string; value: string }
     cname_record: { name: string; value: string | null }

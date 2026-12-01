@@ -27,6 +27,7 @@ from app.security.crypto import decrypt
 from app.services import state_machine as sm
 from app.services.audit import notify
 from app.services.quotas import instance_limits, record_usage, usage_report
+from app.services.edge import generated_cert_status
 from app.workers.logsink import LogSink
 from rover_engine.builders import source
 from rover_engine.builders.dockerfile_gen import (STATIC_NGINX_CONF, BuildSpec, BuildSpecError, env_file_for_build,
@@ -618,9 +619,38 @@ def sync_routes(service_id: str) -> None:
             write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{_port(db, svc)}")
 
 
+def sync_generated_domains() -> int:
+    """Keep each service's generated "Rover URL" row at <slug>.<DEPLOYMENT_BASE_DOMAIN> with the
+    current HTTPS mode, e.g. after moving from localhost to riteshkr.xyz. A name already used by
+    another row is left alone (never steals a hostname). Returns how many rows changed."""
+    s = get_settings()
+    base = s.deployment_base_domain.lower()
+    status = generated_cert_status()
+    changed = 0
+    with SessionLocal() as db:
+        rows = db.execute(select(Domain, Service.slug).join(Service, Service.id == Domain.service_id).where(
+            Domain.kind == "generated", Domain.deleted_at.is_(None), Service.deleted_at.is_(None))).all()
+        for d, slug in rows:
+            want = f"{slug}.{base}"
+            if d.hostname != want and not db.scalar(select(Domain.id).where(Domain.hostname == want)):
+                d.hostname = want
+                changed += 1
+            if d.hostname == want and d.certificate_status != status:
+                d.certificate_status = status
+                changed += 1
+        db.commit()
+    return changed
+
+
 def sync_all_routes() -> None:
     """Rewrite the Traefik route of every live service (worker start-up), e.g. after the platform
     domain or edge TLS mode changed. Only containers this worker knows about are routed."""
+    try:
+        n = sync_generated_domains()
+        if n:
+            log.info("updated %d generated domain(s) to %s", n, get_settings().deployment_base_domain)
+    except Exception as exc:
+        log.warning("generated domain sync failed: %s", exc)
     with SessionLocal() as db:
         ids = list(db.scalars(select(Service.id).where(Service.status == "live", Service.deleted_at.is_(None))))
     for sid in ids:

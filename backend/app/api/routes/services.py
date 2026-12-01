@@ -22,6 +22,7 @@ from app.security.crypto import decrypt, encrypt, new_token
 from app.security.sessions import SESSION_COOKIE, lookup_session
 from app.services import deploys
 from app.services import regions as regions_svc
+from app.services.edge import generated_cert_status
 from app.services.audit import audit
 from app.services.quotas import QuotaExceeded, check_can_create
 from app.services.serializers import deployment_dict, service_dict
@@ -110,7 +111,7 @@ def create_service(body: ServiceCreate, user: User = Depends(current_user), db: 
     s = get_settings()
     db.add(Domain(service_id=svc.id, organization_id=org_id, hostname=f"{svc.slug}.{s.deployment_base_domain}",
                   kind="generated", verification_token=new_token(16), verified_at=utcnow(),
-                  certificate_status="requested" if s.deployment_url_scheme == "https" else "not_configured"))
+                  certificate_status=generated_cert_status()))
     audit(db, "service.created", org_id=org_id, actor_id=user.id, target_type="service", target_id=svc.id)
     db.commit()
     dep = None

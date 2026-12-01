@@ -90,7 +90,7 @@ export function DomainsPage() {
             { key: 'kind', header: 'Type', renderCell: (d) => <Text>{d.kind === 'generated' ? 'Rover URL' : 'Custom'}</Text> },
             { key: 'verified', header: 'Verification', renderCell: (d) => (
               <Badge label={d.verified ? 'Verified' : 'Pending DNS'} variant={d.verified ? 'success' : 'warning'} />) },
-            { key: 'cert', header: 'HTTPS', renderCell: (d) => <Text>{d.certificate_status.replace(/_/g, ' ')}</Text> },
+            { key: 'cert', header: 'HTTPS', renderCell: (d) => <Text>{d.certificate_status === 'edge' ? 'by Cloudflare' : d.certificate_status.replace(/_/g, ' ')}</Text> },
           ]} />
         )}
       </QueryState>
