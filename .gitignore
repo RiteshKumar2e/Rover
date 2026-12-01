@@ -15,3 +15,6 @@ backend/*.bak
 .gradle/
 target/
 deployment-engine/tests/fixtures/**/build/
+
+# Personal notes
+/docker.txt
