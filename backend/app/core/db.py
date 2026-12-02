@@ -40,7 +40,7 @@ def is_sqlite_family(url: str) -> bool:
     return url.startswith(("sqlite", "libsql"))
 
 
-def make_engine(url: str, auth_token: str = "") -> Engine:
+def make_engine(url: str, auth_token: str = "", autocommit: bool = False) -> Engine:
     sa_url, connect_args = resolve_database_url(url, auth_token)
     kwargs: dict = {"pool_pre_ping": True}
     if connect_args:
@@ -55,12 +55,42 @@ def make_engine(url: str, auth_token: str = "") -> Engine:
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
+            if autocommit:
+                # Each statement commits on its own: no interactive transaction that Turso can abort as idle.
+                inner = getattr(dbapi_conn, "_conn", dbapi_conn)
+                try:
+                    inner.autocommit = True  # libSQL driver
+                except (AttributeError, TypeError):
+                    inner.isolation_level = None  # stdlib sqlite3
     return eng
 
 
 _s = get_settings()
 engine = make_engine(_s.database_url, _s.turso_auth_token)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+# For high-volume, single-statement writes (build/deploy log lines). A batch of rows goes out as one
+# multi-row INSERT, which is atomic on its own, in one round trip.
+autocommit_engine = make_engine(_s.database_url, _s.turso_auth_token, autocommit=True)
+AutocommitSession = sessionmaker(bind=autocommit_engine, autoflush=False, expire_on_commit=False)
+
+
+def is_transient_db_error(exc: BaseException) -> bool:
+    """Turso aborted an interactive transaction (idle stream / busy). Safe to retry the whole unit of work."""
+    text = str(exc)
+    return "idle for too long" in text or "SQLITE_BUSY" in text or "stream not found" in text.lower()
+
+
+def with_db_retry(fn, attempts: int = 3):
+    """Run ``fn()`` (which opens its own session and commits) again on a transient Turso error."""
+    import time as _time
+
+    for i in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            if i == attempts - 1 or not is_transient_db_error(exc):
+                raise
+            _time.sleep(0.3 * (i + 1))
 
 
 def get_db() -> Iterator[Session]:

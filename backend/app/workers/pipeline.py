@@ -20,7 +20,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, with_db_retry
 from app.models import Deployment, Domain, EnvironmentVariable, GitHubInstallation, LogLine, Service, ServiceMetric, WorkerJob
 from app.models.base import utcnow
 from app.security.crypto import decrypt
@@ -35,7 +35,7 @@ from rover_engine.builders.dockerfile_gen import (STATIC_NGINX_CONF, BuildSpec, 
 from rover_engine.orchestration.docker_runtime import DockerEngine
 from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, Runner, SubprocessRunner
 from rover_engine.routing.traefik import dynamic_config
-from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime
+from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime, pinned_package_manager
 from rover_engine.runtimes.resolve import resolve
 from rover_engine.security.profile import HardeningProfile, ResourceLimits
 
@@ -139,19 +139,24 @@ def http_health(host: str, port: int, path: str) -> tuple[bool, str]:
 def _set_job(job_id: str | None, **fields) -> None:
     if not job_id:
         return
-    with SessionLocal() as db:
-        job = db.get(WorkerJob, job_id)
-        if job:
-            for k, v in fields.items():
-                setattr(job, k, v)
-            db.commit()
+
+    def write() -> None:
+        with SessionLocal() as db:
+            job = db.get(WorkerJob, job_id)
+            if job:
+                for k, v in fields.items():
+                    setattr(job, k, v)
+                db.commit()
+    with_db_retry(write)
 
 
 def _move(dep_id: str, target: str, message: str = "") -> None:
-    with SessionLocal() as db:
-        dep = db.get(Deployment, dep_id)
-        sm.transition(db, dep, target, message)
-        db.commit()
+    def write() -> None:
+        with SessionLocal() as db:
+            dep = db.get(Deployment, dep_id)
+            sm.transition(db, dep, target, message)
+            db.commit()
+    with_db_retry(write)
 
 
 def _cancel_check(dep_id: str):
@@ -327,7 +332,8 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                                  start_command=snapshot.get("start_command") or "",
                                  publish_directory=snapshot.get("publish_directory") or "",
                                  language_version=detected.language_version if detected and detected.runtime == runtime else None,
-                                 port=port)
+                                 port=port, package_manager=pinned_package_manager(repo_view),
+                                 cache_key=org_id)
                 dockerfile = os.path.join(workdir, "Dockerfile.rover")
                 Path(dockerfile).write_text(render_dockerfile(spec), encoding="utf-8")
                 if runtime == "static":
@@ -443,10 +449,16 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         return "failed"
     finally:
         if build_started is not None:
-            with SessionLocal() as db:
-                record_usage(db, org_id, "build_seconds", int(time.monotonic() - build_started),
-                             service_id=svc_id, deployment_id=deployment_id)
-                db.commit()
+            seconds = int(time.monotonic() - build_started)
+
+            def usage() -> None:
+                with SessionLocal() as db:
+                    record_usage(db, org_id, "build_seconds", seconds, service_id=svc_id, deployment_id=deployment_id)
+                    db.commit()
+            try:
+                with_db_retry(usage)
+            except Exception:  # noqa: BLE001 - usage accounting must not change the deploy outcome
+                log.exception("could not record build usage for %s", deployment_id)
         build_log.flush()
         deploy_log.flush()
         if workdir:
@@ -454,18 +466,20 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
 
 
 def _fail(deployment_id: str, svc_id: str, target: str, message: str, job_id: str | None) -> None:
-    with SessionLocal() as db:
-        dep = db.get(Deployment, deployment_id)
-        if dep and dep.status in sm.IN_PROGRESS:
-            sm.transition(db, dep, target, message)
-            if target == sm.FAILED:
-                db.add(LogLine(service_id=svc_id, deployment_id=deployment_id, stream="deploy", level="error",
-                               message=f"Deployment failed: {message}"))
-        svc = db.get(Service, svc_id)
-        if svc and svc.status == "deploying":
-            # A previous live container keeps serving traffic when a new deploy fails.
-            svc.status = "live" if svc.current_deployment_id else ("failed" if target == sm.FAILED else "created")
-        db.commit()
+    def write() -> None:
+        with SessionLocal() as db:
+            dep = db.get(Deployment, deployment_id)
+            if dep and dep.status in sm.IN_PROGRESS:
+                sm.transition(db, dep, target, message)
+                if target == sm.FAILED:
+                    db.add(LogLine(service_id=svc_id, deployment_id=deployment_id, stream="deploy", level="error",
+                                   message=f"Deployment failed: {message}"))
+            svc = db.get(Service, svc_id)
+            if svc and svc.status == "deploying":
+                # A previous live container keeps serving traffic when a new deploy fails.
+                svc.status = "live" if svc.current_deployment_id else ("failed" if target == sm.FAILED else "created")
+            db.commit()
+    with_db_retry(write)  # must land: otherwise the service shows "Deploying" forever
     _set_job(job_id, status="failed" if target == sm.FAILED else "cancelled", error=message, finished_at=utcnow())
     _finish_notify(deployment_id, target)
 

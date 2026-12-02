@@ -33,6 +33,10 @@ class BuildSpec:
     publish_directory: str = ""
     language_version: str | None = None
     port: int = 10000
+    # e.g. "pnpm@10": installed in its own cached layer instead of corepack fetching "latest" every build.
+    package_manager: str | None = None
+    # Scopes the package-download caches (BuildKit cache mounts) so tenants never share them.
+    cache_key: str | None = None
 
 
 def _check_command(name: str, cmd: str) -> None:
@@ -53,11 +57,34 @@ def _sh(cmd: str) -> str:
     return json.dumps(["/bin/sh", "-c", cmd])
 
 
-def _with_build_env(cmd: str) -> str:
+def _with_build_env(cmd: str, caches: str = "") -> str:
     # The env file holds `export KEY='value'` lines; sourcing it scopes vars to this RUN only.
-    return "RUN --mount=type=secret,id=rover_env,required=false " + _sh(
+    return "RUN --mount=type=secret,id=rover_env,required=false " + caches + _sh(
         f"if [ -f /run/secrets/rover_env ]; then . /run/secrets/rover_env; fi; {cmd}"
     )
+
+
+_PM_RE = re.compile(r"(pnpm|yarn)@[0-9][0-9A-Za-z.\-]*")
+
+
+def _node_toolchain(spec: BuildSpec) -> list[str]:
+    """Package-manager setup, before the source is copied so the layer is reused by later builds."""
+    lines = ["ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "RUN corepack enable || true"]
+    if spec.package_manager:
+        if not _PM_RE.fullmatch(spec.package_manager):
+            raise BuildSpecError("Unsupported package manager pin")
+        lines.append(f"RUN npm install -g --force --no-fund --no-audit {spec.package_manager}")
+    return lines
+
+
+def _node_caches(spec: BuildSpec, home: str, uid: int | None = None) -> str:
+    """BuildKit cache mounts for npm / pnpm / yarn downloads, private to one cache key (organization)."""
+    key = re.sub(r"[^A-Za-z0-9_-]", "", spec.cache_key or "")[:40]
+    if not key:
+        return ""
+    owner = f",uid={uid},gid={uid}" if uid is not None else ""
+    dirs = {"npm": f"{home}/.npm", "pnpm": f"{home}/.local/share/pnpm/store", "yarn": f"{home}/.cache/yarn"}
+    return "".join(f"--mount=type=cache,id=rover-{key}-{name},target={path}{owner} " for name, path in dirs.items())
 
 
 def _safe_relpath(path: str) -> str:
@@ -78,16 +105,17 @@ def render_dockerfile(spec: BuildSpec) -> str:
         lines = [
             "# syntax=docker/dockerfile:1.7",
             f"FROM node:{node}-bookworm-slim",
-            "ENV NODE_ENV=production",
             "WORKDIR /app",
             f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover",
+            *_node_toolchain(spec),
             "COPY --chown=rover:rover . .",
-            "RUN corepack enable || true",
             "USER rover",
         ]
         if spec.build_command:
-            lines.append(_with_build_env(spec.build_command))
-        lines += [f"ENV PORT={spec.port}", f"EXPOSE {spec.port}",
+            lines.append(_with_build_env(spec.build_command, _node_caches(spec, "/home/rover", RUNTIME_UID)))
+        # Only for the running app: during the build it would make npm/pnpm/yarn skip devDependencies
+        # (TypeScript, Tailwind, bundlers) that most build scripts need.
+        lines += ["ENV NODE_ENV=production", f"ENV PORT={spec.port}", f"EXPOSE {spec.port}",
                   f"CMD {_sh(spec.start_command or 'npm start')}"]
         return "\n".join(lines) + "\n"
 
@@ -120,9 +148,9 @@ def render_dockerfile(spec: BuildSpec) -> str:
             lines += [
                 f"FROM node:{node}-bookworm-slim AS build",
                 "WORKDIR /app",
+                *_node_toolchain(spec),
                 "COPY . .",
-                "RUN corepack enable || true",
-                _with_build_env(spec.build_command),
+                _with_build_env(spec.build_command, _node_caches(spec, "/root")),
                 f"FROM {STATIC_SERVER_IMAGE}",
                 f"COPY --from=build /app/{publish}/ /usr/share/nginx/html/",
             ]

@@ -1,11 +1,12 @@
 """Buffered writer of LogLine rows with secret masking."""
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
 
-from app.core.db import SessionLocal
+from app.core import db as dbmod
 from app.models import LogLine
 from app.models.base import utcnow
 
@@ -15,6 +16,11 @@ _WARN = re.compile(r"\b(warn|warning|deprecated)\b", re.IGNORECASE)
 
 
 PLATFORM_PREFIX = "==> "
+log = logging.getLogger("rover.logsink")
+# Each flush is a round trip to the database (~250 ms to a remote Turso). Batching keeps build output from
+# turning into hundreds of writes; the live log viewer still updates about once a second.
+FLUSH_LINES = 200
+FLUSH_SECONDS = 1.0
 
 
 def classify(message: str) -> str:
@@ -47,7 +53,7 @@ class LogSink:
             self._buf.append(LogLine(service_id=self.service_id, deployment_id=self.deployment_id,
                                      stream=self.stream, level=level or classify(message), message=message,
                                      ts=ts or utcnow()))
-            due = len(self._buf) >= 50 or time.monotonic() - self._last_flush > 0.5
+            due = len(self._buf) >= FLUSH_LINES or time.monotonic() - self._last_flush > FLUSH_SECONDS
         if due:
             self.flush()
 
@@ -60,7 +66,17 @@ class LogSink:
         with self._lock:
             buf, self._buf = self._buf, []
             self._last_flush = time.monotonic()
-        if buf:
-            with SessionLocal() as db:
-                db.add_all(buf)
+        if not buf:
+            return
+
+        def write() -> None:
+            rows = [LogLine(service_id=r.service_id, deployment_id=r.deployment_id, stream=r.stream, level=r.level,
+                            message=r.message, ts=r.ts) for r in buf]  # fresh objects: safe to retry
+            with dbmod.AutocommitSession() as db:
+                db.add_all(rows)
                 db.commit()
+
+        try:
+            dbmod.with_db_retry(write)
+        except Exception as exc:  # noqa: BLE001 - a lost log batch must never fail the build or kill its reader
+            log.warning("dropped %d %s log lines: %s", len(buf), self.stream, str(exc)[:200])

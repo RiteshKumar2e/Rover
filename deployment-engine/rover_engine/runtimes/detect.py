@@ -472,8 +472,47 @@ def detect_for_runtime(repo: RepoView, runtime: str) -> Detection | None:
         if node and node.runtime == "static":
             return node
         if node:  # Node project forced to static: build output must be published
+            if node.framework == "next":
+                config = next((repo.read_text(f) for f in ("next.config.js", "next.config.mjs", "next.config.ts")
+                               if repo.exists(f)), "") or ""
+                if not re.search(r"output\s*:\s*['\"]export['\"]", config):
+                    return Detection(runtime="static", framework="next", package_manager=node.package_manager,
+                                     build_command=node.build_command, publish_directory="out", port=8080,
+                                     evidence=node.evidence, confidence="low", supported=False,
+                                     notes=["This Next.js app renders on a server (next.config has no output: 'export'), "
+                                            "so it cannot be a static site. Change the runtime to Node (web service) "
+                                            f"with start command \"{node.start_command or 'next start'}\", or add "
+                                            "output: 'export' to next.config to publish the out folder."])
+                return Detection(runtime="static", framework="next", package_manager=node.package_manager,
+                                 build_command=node.build_command, publish_directory="out", port=8080,
+                                 evidence=node.evidence, confidence="high")
             return Detection(runtime="static", package_manager=node.package_manager, build_command=node.build_command,
                              publish_directory="dist", port=8080, evidence=node.evidence, confidence="low",
                              notes=["Set the publish directory to your build output"])
     fn = BY_RUNTIME.get(runtime)
     return fn(repo) if fn else None
+
+
+# pnpm major that writes each lockfileVersion (the newest pnpm can refuse older lockfiles/settings).
+_PNPM_FOR_LOCKFILE = {"9": "10", "6": "8", "5": "7"}
+
+
+def pinned_package_manager(repo: RepoView) -> str | None:
+    """Package manager to install for a Node build when package.json does not pin one ("packageManager").
+
+    Without a pin, corepack downloads the newest release on every build, which is slow and can reject a
+    lockfile written by an older major (e.g. pnpm 12 ignoring package.json "pnpm.overrides").
+    """
+    try:
+        pkg = json.loads(repo.read_text("package.json") or "{}")
+    except json.JSONDecodeError:
+        pkg = {}
+    if str(pkg.get("packageManager") or ""):
+        return None  # corepack honours the project's own pin
+    lock = repo.read_text("pnpm-lock.yaml")
+    if lock is not None:
+        m = re.search(r"lockfileVersion:\s*['\"]?(\d+)", lock)
+        return "pnpm@" + _PNPM_FOR_LOCKFILE.get(m.group(1) if m else "9", "10")
+    if repo.exists("yarn.lock") and not repo.exists(".yarnrc.yml"):
+        return "yarn@1"
+    return None
