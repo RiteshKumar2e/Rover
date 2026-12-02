@@ -110,7 +110,14 @@ def create_app() -> FastAPI:
     if s.is_production and not (s.cookie_secure and s.enforce_https):
         logging.getLogger("rover").warning("Production without COOKIE_SECURE=true and ENFORCE_HTTPS=true is insecure")
     app = FastAPI(title="Rover API", version="0.1.0", lifespan=lifespan,
-                  docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+                  docs_url=None, openapi_url="/api/openapi.json", redoc_url=None)
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_docs():
+        from fastapi.openapi.docs import get_swagger_ui_html
+
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title="Rover API · Docs",
+                                   swagger_favicon_url="/favicon.svg")
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_origin_list, allow_credentials=True,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Content-Type", "X-Rover-Client"])

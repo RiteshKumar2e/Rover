@@ -106,7 +106,7 @@ def render_dockerfile(spec: BuildSpec) -> str:
             "# syntax=docker/dockerfile:1.7",
             f"FROM node:{node}-bookworm-slim",
             "WORKDIR /app",
-            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover",
+            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover && chown rover:rover /app",
             *_node_toolchain(spec),
             "COPY --chown=rover:rover . .",
             "USER rover",

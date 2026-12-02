@@ -70,11 +70,11 @@ export function ContactPage() {
         <Card>
           <Form onSubmit={submit}>
             {send.error ? <Banner status="error" title={send.error instanceof ApiError ? send.error.message : 'Could not send your message'} /> : null}
-            <TextInput label="Name" value={form.name} onChange={set('name')} autoComplete="name" width="100%" isRequired status={status('name')} />
-            <TextInput label="Email" type="email" value={form.email} onChange={set('email')} autoComplete="email" width="100%" isRequired status={status('email')} />
-            <Selector label="Topic" value={form.topic} options={TOPICS} onChange={(v) => set('topic')(v ?? 'other')} width="100%" />
-            <TextArea label="Message" value={form.message} onChange={set('message')} rows={6} maxLength={5000} width="100%" isRequired status={status('message')} />
-            <VisuallyHidden><label aria-hidden="true">Website<input type="text" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set('website')(e.target.value)} /></label></VisuallyHidden>
+            <TextInput label="Name" htmlName="name" value={form.name} onChange={set('name')} autoComplete="name" width="100%" isRequired status={status('name')} />
+            <TextInput label="Email" htmlName="email" type="email" value={form.email} onChange={set('email')} autoComplete="email" width="100%" isRequired status={status('email')} />
+            <Selector label="Topic" htmlName="topic" value={form.topic} options={TOPICS} onChange={(v) => set('topic')(v ?? 'other')} width="100%" />
+            <TextArea label="Message" htmlName="message" value={form.message} onChange={set('message')} rows={6} maxLength={5000} width="100%" isRequired status={status('message')} />
+            <VisuallyHidden><label aria-hidden="true">Website<input type="text" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set('website')(e.target.value)} /></label></VisuallyHidden>
             <Turnstile onToken={setCaptcha} action="contact" resetKey={captchaReset} />
             <HStack><Button type="submit" label="Send message" variant="primary" isLoading={send.isPending} isDisabled={!!TURNSTILE_SITE_KEY && !captcha} /></HStack>
           </Form>

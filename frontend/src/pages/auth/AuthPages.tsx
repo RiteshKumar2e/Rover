@@ -54,7 +54,6 @@ function AuthCard({ title, subtitle, children, footer }: {
         </nav>
       </div>
       <aside className="auth__aside" aria-hidden="true">
-        <RoverWordmark />
         <div>
           <p className="auth__quote">One commit in. <span>One running service out, with every step on the record.</span></p>
           <ol className="auth__steps">

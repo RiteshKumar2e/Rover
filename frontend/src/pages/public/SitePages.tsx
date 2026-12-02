@@ -100,21 +100,21 @@ const SOLUTION_CONTENT: Record<string, { title: string; lead: string; scenario: 
   points: string[]; fit: [string, string][] }> = {
   startups: {
     title: 'Ship the first version without an ops team', lead: 'Run your API and frontend from Git on day one, keep secrets out of your repository, and see exactly what deployed when.',
-    scenario: 'Example: a two-person team with a FastAPI backend, a React frontend and a hosted PostgreSQL.',
+    scenario: 'Example: A two-person team with a FastAPI backend, a React frontend and a hosted PostgreSQL.',
     arch: [{ icon: Globe, title: 'app.example.com', detail: 'Static site' }, { icon: Server, title: 'api.example.com', detail: 'FastAPI web service' }, { icon: Database, title: 'PostgreSQL', detail: 'External provider today' }],
     points: ['Push-to-deploy with commit statuses on GitHub', 'Rollback in one click when a release misbehaves', 'Encrypted, write-only secrets', 'Plan limits you can read before you hit them'],
     fit: [['Good fit', 'Web apps, APIs, internal tools'], ['Not yet', 'Managed databases, background workers, autoscaling']],
   },
   developers: {
     title: 'A home for side projects that actually runs', lead: 'Deploy from a public URL in minutes, get a URL to share, and stay inside a free tier that tells you what it covers.',
-    scenario: 'Example: a portfolio site plus a small Node API for a weekend project.',
+    scenario: 'Example: A portfolio site plus a small Node API for a weekend project.',
     arch: [{ icon: Globe, title: 'you.example.com', detail: 'Static portfolio' }, { icon: Server, title: 'api', detail: 'Express web service' }],
     points: ['No GitHub App needed for public repositories', 'Free services may sleep; nothing is promised as always-on', 'Docs and quickstarts for each framework', 'Logs and metrics included'],
     fit: [['Good fit', 'Portfolios, demos, bots with an HTTP endpoint'], ['Not yet', 'Cron jobs and workers']],
   },
   teams: {
     title: 'Shared visibility for engineering teams', lead: 'Projects group services; every deploy, setting change and sign-in is recorded in an audit trail.',
-    scenario: 'Example: three services owned by different engineers inside one workspace.',
+    scenario: 'Example: Three services owned by different engineers inside one workspace.',
     arch: [{ icon: Users, title: 'Workspace', detail: 'Roles: owner, admin, member' }, { icon: Box, title: 'Projects', detail: 'Group services' }, { icon: ScrollText, title: 'Audit log', detail: 'Who did what, when' }],
     points: ['Role checks on every API call', 'Deploy history with the commit and trigger', 'Notifications for deploy results', 'Team invitations are planned'],
     fit: [['Good fit', 'Small teams sharing services'], ['Not yet', 'SSO, invitations UI, fine-grained permissions']],
