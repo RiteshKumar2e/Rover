@@ -39,7 +39,15 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 log = logging.getLogger("rover.auth")
 
 # A fixed hash so failed lookups take as long as real password checks (no user enumeration by timing).
-_DUMMY_HASH = hash_password("timing-equalizer-not-a-password")
+_DUMMY_HASH: str | None = None
+
+
+def _dummy_hash() -> str:
+    """Computed on first use, not at import (hashing is deliberately slow and would delay start-up)."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password("timing-equalizer-not-a-password")
+    return _DUMMY_HASH
 
 
 def user_out(u: User) -> UserOut:
@@ -185,7 +193,7 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
 @router.post("/login", response_model=MeOut, dependencies=[Depends(limit_auth)])
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == body.email.lower(), User.deleted_at.is_(None)))
-    ok = verify_password(user.password_hash if user else _DUMMY_HASH, body.password)
+    ok = verify_password(user.password_hash if user else _dummy_hash(), body.password)
     if not user or not ok:
         audit(db, "user.login_failed", ip=client_ip(request), email=body.email.lower())
         db.commit()
