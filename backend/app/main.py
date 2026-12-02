@@ -47,7 +47,12 @@ def _report_database_source() -> None:
 async def lifespan(_app: FastAPI):
     from app.services.quotas import seed_plans
 
+    import asyncio
+    import os
+
+    log = logging.getLogger("rover")
     _report_database_source()
+    migrated = False
     try:
         from pathlib import Path
 
@@ -61,19 +66,35 @@ async def lifespan(_app: FastAPI):
         with engine.connect() as conn:
             current = MigrationContext.configure(conn).get_current_revision()
         if current != head:
-            logging.getLogger("rover").error(
-                "Database is at migration %s but the code needs %s. Run: alembic upgrade head", current, head)
-    except Exception as exc:  # never block startup on the check itself
-        logging.getLogger("rover").warning("Could not check database migrations: %s", exc)
-    try:
-        with SessionLocal() as db:
-            seed_plans(db)
-            from app.services.regions import seed_regions
+            if os.environ.get("ROVER_MIGRATE_ON_START") == "1":
+                # One connection, one process: much faster than a separate `alembic upgrade head` on every start,
+                # and it only does work when the schema is actually behind.
+                from alembic import command
 
-            seed_regions(db)
-            db.commit()
-    except Exception as exc:  # tables missing: migrations not applied yet
-        logging.getLogger("rover").warning("Plan seeding skipped (%s). Run `alembic upgrade head`.", exc)
+                log.info("Applying database migrations %s -> %s", current, head)
+                command.upgrade(cfg, "head")
+                migrated = True
+            else:
+                log.error("Database is at migration %s but the code needs %s. Run: alembic upgrade head", current, head)
+    except Exception as exc:  # never block startup on the check itself
+        log.warning("Could not check or apply database migrations: %s", exc)
+
+    def seed() -> None:
+        try:
+            with SessionLocal() as db:
+                seed_plans(db)
+                from app.services.regions import seed_regions
+
+                seed_regions(db)
+                db.commit()
+        except Exception as exc:  # tables missing: migrations not applied yet
+            log.warning("Plan seeding skipped (%s). Run `alembic upgrade head`.", exc)
+
+    if migrated or os.environ.get("ROVER_ENV") == "test":
+        seed()  # fresh or changed schema: make sure plans/regions exist before serving
+    else:
+        # Plans and regions already exist; refreshing them is idempotent and must not delay start-up.
+        asyncio.get_running_loop().run_in_executor(None, seed)
     yield
 
 

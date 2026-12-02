@@ -133,8 +133,9 @@ services:
     # The Rover app (SPA + /api proxy) on http://localhost:8080. Loopback only; the public URL is the
     # Cloudflare tunnel below. Port 5173 stays free for `npm run dev`.
     ports: ["127.0.0.1:8080:8080"]
+    # Serves the site as soon as it starts; /api answers once the API is ready a few seconds later.
     depends_on:
-      api: { condition: service_healthy }
+      api: { condition: service_started }
     networks: [rover-internal]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]

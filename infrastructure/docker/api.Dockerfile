@@ -9,6 +9,12 @@ COPY backend/requirements.txt .
 RUN pip install -r requirements.txt
 COPY backend/ /srv/backend/
 COPY deployment-engine/ /srv/deployment-engine/
+# Precompile once at build time: the container is read-only, so without this Python recompiles
+# every module on every start (seconds of start-up time).
+RUN python -m compileall -q /srv/backend/app /srv/backend/migrations /srv/deployment-engine
 USER rover
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+# Migrations run inside the app at start-up, only when the database is behind (ROVER_MIGRATE_ON_START):
+# one process and one database connection instead of a separate `alembic upgrade head` on every start.
+ENV ROVER_MIGRATE_ON_START=1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

@@ -53,9 +53,10 @@ services:
     environment:
       # Never commit this. It lives in backend/.env (git-ignored) as CLOUDFLARE_TUNNEL_TOKEN.
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in backend/.env (Cloudflare Zero Trust > Networks > Tunnels)}
+    # Connect to Cloudflare immediately; each route answers as soon as its container is up.
     depends_on:
-      frontend: { condition: service_healthy }
-      api: { condition: service_healthy }
+      frontend: { condition: service_started }
+      api: { condition: service_started }
       traefik: { condition: service_started }
     # rover-internal: frontend + api. rover-edge: traefik (deployed services).
     networks: [rover-internal, rover-edge]
