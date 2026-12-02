@@ -42,7 +42,7 @@ interface InfraStatus {
   workers: WorkerInfo[]
   jobs: { queued: number; running: number }
   app_tunnel: { running: boolean; url: string | null; error: string | null }
-  beta: { signup_restricted: boolean; trusted_repos_only: boolean; service_tunnels: boolean; max_concurrent_builds: number; build_timeout_seconds: number }
+  beta: { signup_restricted: boolean; trusted_repos_only: boolean; repository_policy?: 'authorized' | 'allowlist'; service_tunnels: boolean; max_concurrent_builds: number; build_timeout_seconds: number }
 }
 
 type WorkerRow = WorkerInfo & { id: string } & Record<string, unknown>
@@ -66,12 +66,9 @@ export function InfrastructurePage() {
                 <Banner status="error" title="No Rover worker is online"
                   description="Deploys are refused until a worker sends heartbeats. Start Rover with scripts\start-rover.ps1, or check that Docker Desktop is running." />
               ) : null}
-              {!s.beta.trusted_repos_only || !s.beta.signup_restricted ? (
-                <Banner status="warning" title="Private beta controls are off"
-                  description={[
-                    !s.beta.trusted_repos_only ? 'Any repository can be built on this machine (set TRUSTED_REPOS).' : null,
-                    !s.beta.signup_restricted ? 'Anyone with the URL can sign up (set SIGNUP_ALLOWLIST).' : null,
-                  ].filter(Boolean).join(' ')} />
+              {!s.beta.signup_restricted ? (
+                <Banner status="info" title="Open sign-up"
+                  description={`Anyone with the URL can create an account and build public repositories or repositories their own GitHub connection grants. ${s.beta.trusted_repos_only ? 'Builds are limited to TRUSTED_REPOS (REPOSITORY_POLICY=allowlist).' : 'Set SIGNUP_ALLOWLIST to invite-only, or REPOSITORY_POLICY=allowlist with TRUSTED_REPOS to restrict what can be built.'}`} />
               ) : null}
               <Grid columns={{ minWidth: 300, max: 3 }} gap={4}>
                 <Card>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -7,6 +7,7 @@ import { Card } from '@astryxdesign/core/Card'
 import { Code } from '@astryxdesign/core/Code'
 import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
+import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Grid } from '@astryxdesign/core/Grid'
@@ -25,10 +26,27 @@ import { ENV_KEY } from '../../features/service/EnvTab'
 import { EnvEditor, type EnvRow } from '../../features/service/EnvEditor'
 import { ApiError, get, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
-import type { Deployment, GitHubInstallation, GitHubStatus, OverridableField, Plan, Project, Runtime, Service } from '../../types/api'
+import type { Deployment, GitHubInstallation, GitHubRepo, GitHubStatus, OverridableField, Plan, Project, Runtime, Service } from '../../types/api'
 import { DetectionSummary, FieldHint, InspectionNotes } from '../../features/buildConfig'
 import { RUNTIMES, rootOptions, runtimeLabel, suggestedValue, useInspection } from '../../features/buildConfigModel'
 import { usePageMeta } from '../../hooks/usePageMeta'
+import { selectionLabel } from '../../features/github/GitHubConnections'
+
+function repoDescription(r: GitHubRepo): string {
+  const parts = [r.visibility ? r.visibility[0].toUpperCase() + r.visibility.slice(1) : r.private ? 'Private' : 'Public',
+    r.default_branch]
+  if (r.archived) parts.push('archived')
+  if (r.updated_at) parts.push(`updated ${new Date(r.updated_at).toLocaleDateString()}`)
+  return parts.join(' · ')
+}
+
+function repoErrorTitle(e: unknown): string {
+  const code = e instanceof ApiError ? e.status : 0
+  if (code === 429) return 'GitHub rate limit reached'
+  if (code === 410) return 'GitHub access was revoked'
+  if (code === 403) return 'GitHub refused access'
+  return 'Could not load repositories from GitHub'
+}
 
 interface Inspect { clone_url: string; repo_full_name: string; default_branch: string | null; branches: { name: string; sha: string }[] }
 interface Config {
@@ -67,8 +85,15 @@ function SourceStep({ value, onChange }: {
   const status = useQuery({ queryKey: ['github-status', orgId], queryFn: () => get<GitHubStatus>(`/api/github/status?org_id=${orgId}`) })
   const installs = useQuery({ queryKey: ['installations', orgId], enabled: !!status.data?.configured,
     queryFn: () => get<GitHubInstallation[]>(`/api/orgs/${orgId}/github/installations`) })
-  const repos = useQuery({ queryKey: ['repos', value.installationId], enabled: !!value.installationId,
-    queryFn: () => get<{ full_name: string; default_branch: string; private: boolean }[]>(`/api/github/installations/${value.installationId}/repos`) })
+  const repos = useQuery({ queryKey: ['repos', value.installationId], enabled: !!value.installationId, retry: false,
+    queryFn: () => get<GitHubRepo[]>(`/api/github/installations/${value.installationId}/repos`) })
+  const account = installs.data?.find((i) => i.id === value.installationId)
+  // One connected account: select it so the repository list shows straight away.
+  useEffect(() => {
+    if (!value.installationId && installs.data?.length === 1 && !installs.data[0].suspended) {
+      onChange({ ...value, installationId: installs.data[0].id, repo: '', branch: '', commit: '' })
+    }
+  }, [installs.data, value, onChange])
   const branches = useQuery({ queryKey: ['branches', value.installationId, value.repo], enabled: !!value.installationId && !!value.repo,
     queryFn: () => get<string[]>(`/api/github/installations/${value.installationId}/branches?repo=${value.repo}`) })
   const commits = useQuery({ queryKey: ['commits', value.installationId, value.repo, value.branch],
@@ -92,26 +117,60 @@ function SourceStep({ value, onChange }: {
           <Banner status="warning" title="GitHub is not connected on this Rover installation"
             description={`An administrator needs to create a GitHub App and set: ${status.data?.missing.join(', ')}. You can deploy any public repository with a Git URL in the meantime.`}
             endContent={<Button label="Use a public Git URL" size="sm" onClick={() => set({ type: 'public_git' })} />} />
+        ) : installs.error ? (
+          <Banner status="error" title="Could not load your GitHub connections"
+            description={installs.error instanceof ApiError ? installs.error.message : undefined} />
         ) : installs.data && installs.data.length === 0 ? (
           <Card>
             <VStack gap={3}>
-              <Text>Install the Rover GitHub App on the repositories you want to deploy. Rover requests read-only access to code and permission to post commit statuses.</Text>
-              {status.data.install_url ? <Button label="Install GitHub App" variant="primary" href={status.data.install_url} /> : null}
+              <Heading level={3}>Connect GitHub</Heading>
+              <Text>
+                Install the Rover GitHub App on your personal account or a GitHub organization and choose all repositories
+                or only the ones Rover may build. Rover gets read-only access to code and posts deploy status on commits.
+              </Text>
+              {status.data.install_url ? <HStack><Button label="Connect GitHub" variant="primary" href={status.data.install_url} /></HStack> : null}
+              <Text type="supporting">Public repositories can also be deployed without connecting, from the Public Git URL tab.</Text>
             </VStack>
           </Card>
         ) : (
           <VStack gap={3}>
-            <Selector label="GitHub account" value={value.installationId || undefined} width="100%"
-              options={(installs.data ?? []).map((i) => ({ value: i.id, label: i.account_login, description: i.account_type }))}
+            <Selector label="GitHub account" value={value.installationId || undefined} width="100%" isLoading={installs.isLoading}
+              options={(installs.data ?? []).map((i) => ({ value: i.id, label: i.account_login,
+                description: `${i.account_type === 'Organization' ? 'Organization' : 'Personal'} · ${i.suspended ? 'suspended on GitHub' : selectionLabel(i)}` }))}
               onChange={(v) => set({ installationId: v ?? '', repo: '', branch: '', commit: '' })} />
-            {value.installationId ? (
-              <Selector label="Repository" hasSearch value={value.repo || undefined} width="100%" isLoading={repos.isLoading}
-                emptyText="No repositories available to the app"
-                options={(repos.data ?? []).map((r) => ({ value: r.full_name, label: r.full_name, description: r.private ? 'Private' : 'Public' }))}
-                onChange={(v) => {
-                  const r = repos.data?.find((x) => x.full_name === v)
-                  set({ repo: v ?? '', branch: r?.default_branch ?? '', commit: '' })
-                }} />
+            {account?.suspended ? (
+              <Banner status="warning" title={`The Rover app is suspended on ${account.account_login}`}
+                description="Unsuspend it in GitHub to list and deploy its repositories."
+                endContent={account.manage_url ? <Button label="Open GitHub" size="sm" href={account.manage_url} target="_blank" /> : undefined} />
+            ) : value.installationId && repos.error ? (
+              <Banner status="error" title={repoErrorTitle(repos.error)}
+                description={repos.error instanceof ApiError ? repos.error.message : 'Try again in a moment.'}
+                endContent={(repos.error instanceof ApiError && repos.error.status === 410 && status.data.install_url)
+                  ? <Button label="Connect again" size="sm" href={status.data.install_url} />
+                  : <Button label="Retry" size="sm" onClick={() => repos.refetch()} />} />
+            ) : value.installationId ? (
+              <VStack gap={2}>
+                <HStack gap={2} vAlign="end">
+                  <Selector label="Repository" hasSearch value={value.repo || undefined} width="100%" isLoading={repos.isLoading}
+                    emptyText={`No repositories are shared with Rover from ${account?.account_login ?? 'this account'}`}
+                    options={(repos.data ?? []).map((r) => ({ value: r.full_name, label: r.full_name, description: repoDescription(r) }))}
+                    onChange={(v) => {
+                      const r = repos.data?.find((x) => x.full_name === v)
+                      set({ repo: v ?? '', branch: r?.default_branch ?? '', commit: '' })
+                    }} />
+                  <Button label="Refresh" variant="ghost" isLoading={repos.isFetching && !repos.isLoading} onClick={() => repos.refetch()} />
+                </HStack>
+                {repos.data && repos.data.length === 0 ? (
+                  <Banner status="info" title="No repositories granted yet"
+                    description={`Choose which ${account?.account_login ?? 'account'} repositories Rover may read on GitHub, then press Refresh.`}
+                    endContent={account?.manage_url ? <Button label="Configure on GitHub" size="sm" href={account.manage_url} target="_blank" /> : undefined} />
+                ) : (
+                  <Text type="supporting">
+                    Missing a repository? {account?.manage_url ? <Link href={account.manage_url} target="_blank">Grant access on GitHub</Link> : 'Grant access on GitHub'}
+                    {status.data.install_url ? <> or <Link href={status.data.install_url}>connect another account</Link></> : null}, then press Refresh.
+                  </Text>
+                )}
+              </VStack>
             ) : null}
             {value.repo ? (
               <Selector label="Branch" hasSearch value={value.branch || undefined} width="100%" isLoading={branches.isLoading}

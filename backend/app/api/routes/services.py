@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
@@ -21,7 +22,7 @@ from app.schemas.resources import (ApplySuggestionIn, DeployIn, EnvVarIn, EnvVar
 from app.security.crypto import decrypt, encrypt, new_token
 from app.security.sessions import SESSION_COOKIE, lookup_session
 from app.services import deploys
-from app.services import project_lifecycle
+from app.services import project_lifecycle, repo_access
 from app.services import regions as regions_svc
 from app.services.edge import generated_cert_status
 from app.services.audit import audit
@@ -61,7 +62,7 @@ def _resolve_source(db: Session, org_id: str, body: ServiceCreate) -> Repository
     inst = db.get(GitHubInstallation, src.installation_id or "")
     if inst is None or inst.organization_id != org_id or inst.suspended_at is not None:
         raise HTTPException(404, "GitHub installation not found")
-    if not src.repo_full_name or src.repo_full_name.count("/") != 1:
+    if not src.repo_full_name or not re.fullmatch(r"[\w.\-]+/[\w.\-]+", src.repo_full_name) or ".." in src.repo_full_name:
         raise HTTPException(422, "repo_full_name must be owner/repo")
     return RepositoryConnection(provider="github_app", installation_id=inst.id, repo_full_name=src.repo_full_name,
                                 clone_url=f"https://github.com/{src.repo_full_name}.git", branch=src.branch)
@@ -89,7 +90,7 @@ def create_service(body: ServiceCreate, user: User = Depends(current_user), db: 
     except QuotaExceeded as exc:
         raise HTTPException(402, str(exc)) from exc
     repo = _resolve_source(db, org_id, body)
-    deploys.require_trusted(repo.repo_full_name)
+    repo_access.verify_source(db, org_id, repo)  # GitHub repos: live check through this org's own installation
     svc = Service(organization_id=org_id, project_id=project.id, name=body.name.strip(),
                   slug=deploys.unique_service_slug(db, body.name), kind=body.kind, region=region.id,
                   instance_type=body.instance_type, auto_deploy=body.auto_deploy)

@@ -275,6 +275,9 @@ export interface GitHubStatus {
   install_url: string | null
   webhook_url: string
   setup_url: string
+  app_url?: string | null
+  ownership_check?: 'github_user' | 'fresh_installation'
+  repository_policy?: 'authorized' | 'allowlist'
 }
 
 export interface GitHubInstallation {
@@ -283,6 +286,19 @@ export interface GitHubInstallation {
   account_login: string
   account_type: string
   suspended: boolean
+  repository_selection?: 'all' | 'selected' | null
+  manage_url?: string
+  connected_at?: string | null
+}
+
+export interface GitHubRepo {
+  full_name: string
+  owner?: string
+  private: boolean
+  visibility?: string
+  default_branch: string
+  updated_at?: string | null
+  archived?: boolean
 }
 
 export interface PublicConfig {

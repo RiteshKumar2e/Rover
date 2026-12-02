@@ -39,16 +39,26 @@ def test_oauth_signup_respects_allowlist(client, monkeypatch):
     assert done.status_code == 303 and done.headers["location"].endswith("/login?error=not_invited")
 
 
-def test_trusted_repos_enforced_on_create_and_deploy(user, jobs, monkeypatch):
+def test_trusted_repos_not_enforced_by_default(user, jobs, monkeypatch):
+    """A leftover TRUSTED_REPOS must not block users (the old private-beta gate)."""
+    monkeypatch.setattr(get_settings(), "trusted_repos", "rover-samples")
+    p = make_project(user["client"], user["org_id"])
+    assert user["client"].post("/api/services", json=service_payload(p["id"])).status_code == 201  # acme/api
+
+
+def test_allowlist_policy_enforced_on_create_and_deploy(user, jobs, monkeypatch):
     c = user["client"]
     p = make_project(c, user["org_id"])
+    monkeypatch.setattr(get_settings(), "repository_policy", "allowlist")
     monkeypatch.setattr(get_settings(), "trusted_repos", "rover-samples")
     refused = c.post("/api/services", json=service_payload(p["id"]))  # acme/api
-    assert refused.status_code == 403 and "TRUSTED_REPOS" in refused.json()["detail"]
+    assert refused.status_code == 403 and "repository policy" in refused.json()["detail"]
     ok = c.post("/api/services", json=service_payload(
         p["id"], source={"type": "public_git", "repo_url": "https://github.com/rover-samples/hello", "branch": "main"}))
     assert ok.status_code == 201, ok.text
     monkeypatch.setattr(get_settings(), "trusted_repos", "someone-else")
+    assert c.post(f"/api/services/{ok.json()['id']}/deploys", json={}).status_code == 403
+    monkeypatch.setattr(get_settings(), "trusted_repos", "")  # allowlist with an empty list allows nothing
     assert c.post(f"/api/services/{ok.json()['id']}/deploys", json={}).status_code == 403
 
 

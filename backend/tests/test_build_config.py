@@ -37,6 +37,10 @@ def github(user, monkeypatch):
         calls["snapshot"] += 1
         return {"paths": list(repo["files"]), "files": dict(repo["files"]), "truncated": False}
 
+    from app.services import repo_access
+
+    # The installation below stands in for a real one; GitHub's access check is covered in test_github_access.
+    monkeypatch.setattr(repo_access, "VERIFY", lambda inst, name: {"full_name": name, "private": False})
     monkeypatch.setattr(inspection, "HEAD_SHA", lambda *a: SHA)
     monkeypatch.setattr(inspection, "SNAPSHOT", snapshot)
     with SessionLocal() as db:

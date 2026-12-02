@@ -255,7 +255,6 @@ REDIS_URL=redis://:<same password>@localhost:6379/0
 See [Private beta controls](#11-private-beta-controls) for details.
 
 ```ini
-TRUSTED_REPOS=<your-github-username>
 SIGNUP_ALLOWLIST=you@example.com,friend@example.com
 SERVICE_TUNNELS=true
 MAX_CONCURRENT_BUILDS=1
@@ -409,14 +408,15 @@ Because customer code runs on your laptop, access should be tightly restricted.
 
 | Setting | Effect |
 |---|---|
-| `TRUSTED_REPOS=owner,owner/repo` | Only these repositories can be built. Enforced at service creation and on every deploy, including push-triggered ones. Others receive a clear refusal |
+| `REPOSITORY_POLICY=authorized` (default) | Users build public Git URLs and the GitHub repositories **their own** GitHub App installation grants. Checked live with GitHub at service creation and again before every clone. See [docs/GITHUB_INTEGRATION.md](docs/GITHUB_INTEGRATION.md) |
+| `REPOSITORY_POLICY=allowlist` + `TRUSTED_REPOS=owner,owner/repo` | Optional lockdown for self-hosting: builds are additionally limited to these owners/repositories (an empty list then allows nothing). It narrows access; it never grants access to a repository the user's installation cannot read |
 | `SIGNUP_ALLOWLIST=a@x.com,@team.org` | Only these e-mail addresses or domains can create accounts, whether by password, GitHub or Google |
 | `MAX_CONCURRENT_BUILDS=1` | One image build at a time; others wait in the queue |
 | `BUILD_TIMEOUT_SECONDS=1800` | Builds are terminated after this duration |
 | `SERVICE_TUNNELS=true` | Each live service gets its own temporary public URL |
 
-`start-rover.ps1` and the Infrastructure page display a warning while `TRUSTED_REPOS` or
-`SIGNUP_ALLOWLIST` is empty.
+The Infrastructure page shows whether sign-up is open and which repository policy applies.
+A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITORY_POLICY=allowlist`.
 
 ---
 
@@ -426,7 +426,8 @@ Because customer code runs on your laptop, access should be tightly restricted.
 |---|---|
 | *"No Rover worker is online in Local worker"* | The worker or Redis is down, or the API holds an outdated Redis password. Run `scripts\check-rover.ps1`, then restart with `scripts\start-rover.ps1 -NoBuild` |
 | Startup fails with *"DATABASE_URL must be a Turso URL"* | `backend\.env` is incorrect, **or** your shell has a stale `DATABASE_URL` / `ROVER_DISABLE_DOTENV`. Clear them with `Remove-Item Env:DATABASE_URL, Env:ROVER_DISABLE_DOTENV -ErrorAction SilentlyContinue` |
-| *"is not on this Rover installation's trusted repository list"* | Add the owner to `TRUSTED_REPOS`, then run `docker compose --env-file backend\.env up -d api worker` |
+| *"Rover's GitHub connection has no access to owner/repo"* | The repository is not granted to the connected GitHub App installation. Open Integrations > Configure, add the repository on GitHub, then press Refresh in the repository picker |
+| *"is not allowed by this Rover installation's repository policy"* | The operator set `REPOSITORY_POLICY=allowlist`. Add the owner to `TRUSTED_REPOS` or switch back to `authorized` |
 | Tunnel prints no URL | Cloudflare rate-limits Quick Tunnels. Wait a minute, then run `start-tunnel.ps1 -Restart` |
 | Public URL stopped working | The tunnel restarted with a new URL. Run `start-tunnel.ps1` to print it; service URLs update automatically on the service page |
 | Deploy fails at the health check | The app must listen on `0.0.0.0:$PORT` and respond on the health-check path (default `/`) |
@@ -464,7 +465,7 @@ These are the reasons Rover is an invite-only beta:
 
 | Limitation | Implication |
 |---|---|
-| **Shared kernel** | Containers share the laptop's kernel. Docker isolation is not a security boundary against hostile code; gVisor or microVMs would be required. This is why `TRUSTED_REPOS` exists |
+| **Shared kernel** | Containers share the laptop's kernel. Docker isolation is not a security boundary against hostile code; gVisor or microVMs would be required. Restrict who can sign up (`SIGNUP_ALLOWLIST`) or what can be built (`REPOSITORY_POLICY=allowlist`) if you do not trust your users |
 | **Open egress** | Customer containers have normal internet access and can reach host services via Docker Desktop's `host.docker.internal`. Do not run other unprotected services on the host |
 | **No egress firewall** | There is no cloud metadata endpoint on a laptop, but outbound traffic is not filtered either |
 | **Public tunnel URLs** | Anyone who has a Quick Tunnel URL can reach that service |

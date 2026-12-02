@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     github_app_private_key: str = Field(default="", alias="GITHUB_APP_PRIVATE_KEY")
     github_webhook_secret: str = Field(default="", alias="GITHUB_WEBHOOK_SECRET")
     github_api_url: str = Field(default="https://api.github.com", alias="GITHUB_API_URL")
+    # Optional: the GitHub App's own OAuth client (Iv... id, not the sign-in OAuth app). When set, and the App has
+    # "Request user authorization (OAuth) during installation" enabled, Rover proves the person connecting an
+    # installation can actually access it on GitHub before linking it to their organization.
+    github_app_client_id: str = Field(default="", alias="GITHUB_APP_CLIENT_ID")
+    github_app_client_secret: str = Field(default="", alias="GITHUB_APP_CLIENT_SECRET")
 
     # "Sign in with GitHub" (an OAuth App, or the GitHub App's client id/secret) and Google.
     # Callback URLs: {API_URL}/api/auth/oauth/github/callback and .../google/callback
@@ -107,8 +112,12 @@ class Settings(BaseSettings):
     # ---- Private beta controls (comma-separated; empty = no restriction) ----------------------------
     # Who may create an account: full emails or "@domain". Applies to password and GitHub/Google sign-up.
     signup_allowlist: str = Field(default="", alias="SIGNUP_ALLOWLIST")
-    # Which repositories may be deployed: "owner" or "owner/repo". Everything else is refused.
-    trusted_repos: str = Field(default="", alias="TRUSTED_REPOS")
+    # Which repositories may be deployed:
+    #   authorized (default): any public Git URL, and GitHub repositories the organization's own GitHub App
+    #     installation can access (checked live with GitHub on create and on every build).
+    #   allowlist: additionally require TRUSTED_REPOS ("owner" or "owner/repo"), for locked-down self-hosting.
+    repository_policy: str = Field(default="authorized", pattern="^(authorized|allowlist)$", alias="REPOSITORY_POLICY")
+    trusted_repos: str = Field(default="", alias="TRUSTED_REPOS")  # used only with REPOSITORY_POLICY=allowlist
     # Give each live service its own temporary Cloudflare Quick Tunnel URL (no domain needed).
     service_tunnels: bool = Field(default=False, alias="SERVICE_TUNNELS")
     cloudflared_image: str = Field(default="cloudflare/cloudflared:2025.4.0", alias="CLOUDFLARED_IMAGE")
@@ -169,9 +178,16 @@ class Settings(BaseSettings):
         return not rules or any(email == r or (r.startswith("@") and email.endswith(r)) for r in rules)
 
     def repo_trusted(self, full_name: str) -> bool:
+        """Operator allowlist. Only consulted with REPOSITORY_POLICY=allowlist; an empty list then allows nothing."""
+        if self.repository_policy != "allowlist":
+            return True
         rules = self._list(self.trusted_repos)
         name = full_name.lower()
-        return not rules or any(name == r or name.split("/")[0] == r for r in rules)
+        return any(name == r or name.split("/")[0] == r for r in rules)
+
+    @property
+    def github_app_oauth_configured(self) -> bool:
+        return bool(self.github_app_client_id and self.github_app_client_secret)
 
     @property
     def is_production(self) -> bool:

@@ -251,9 +251,19 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
 
                 with SessionLocal() as db:
                     inst = db.get(GitHubInstallation, repo.get("installation_id") or "")
-                    if inst is None:
-                        raise RuntimeError("GitHub installation is no longer linked")
-                    token = gh.installation_token(inst.installation_id)
+                    dep_org = db.get(Deployment, deployment_id).organization_id
+                    if inst is None or inst.organization_id != dep_org:
+                        raise RuntimeError("This service's GitHub connection was removed. Connect GitHub again "
+                                           "and reselect the repository.")
+                    if inst.suspended_at is not None:
+                        raise RuntimeError(f"The Rover GitHub App is suspended on {inst.account_login}.")
+                    gh_installation = inst.installation_id
+                # Minted per build, scoped to this one repository, read-only, expires within the hour. GitHub only
+                # mints it if the installation still has access, so revoked access fails here, before cloning.
+                try:
+                    token = gh.installation_token(gh_installation, repository=repo.get("repo_full_name"))
+                except gh.GitHubError as exc:
+                    raise RuntimeError(str(exc)) from exc
             Path(s.worker_work_dir).mkdir(parents=True, exist_ok=True)
             workdir = tempfile.mkdtemp(prefix=f"{slug}-", dir=s.worker_work_dir)
             checkout_dir = os.path.join(workdir, "src")

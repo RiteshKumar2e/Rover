@@ -26,11 +26,12 @@ import { QueryState } from '../../components/QueryState'
 import { StatusLabel } from '../../components/Status'
 import { SettingsSection } from '../../components/SettingsSection'
 import { UsageGrid } from '../../features/UsageMeters'
+import { GitHubConnections } from '../../features/github/GitHubConnections'
 import { ChangePasswordCard } from '../../features/auth/ChangePasswordCard'
 import { DeploymentsTable } from '../../features/service/DeploymentsTable'
 import { get, patch, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
-import type { Deployment, Domain, GitHubInstallation, GitHubStatus, Notification, Service, Usage } from '../../types/api'
+import type { Deployment, Domain, Notification, Service, Usage } from '../../types/api'
 import { ServicesTable } from './ProjectsPages'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
@@ -154,46 +155,16 @@ export function UsagePage() {
 export function IntegrationsPage() {
   usePageMeta('Integrations')
   const orgId = useOrgId()
-  const status = useQuery({ queryKey: ['github-status', orgId], queryFn: () => get<GitHubStatus>(`/api/github/status?org_id=${orgId}`) })
-  const installs = useQuery({ queryKey: ['installations', orgId], enabled: !!status.data?.configured,
-    queryFn: () => get<GitHubInstallation[]>(`/api/orgs/${orgId}/github/installations`) })
   return (
     <VStack gap={6} maxWidth={960}>
       <PageHeader title="Integrations" description="Services that Rover connects to on your behalf."
         breadcrumbs={[{ label: 'Workspace', href: '/dashboard' }, { label: 'Integrations' }]} />
       <SettingsSection title="GitHub"
         description="Deploy private repositories, auto-deploy on push and report deploy status on commits. Rover asks for read-only access to code.">
-        <QueryState query={status}>
-          {(s) => !s.configured ? (
-            <VStack gap={3}>
-              <Banner status="warning" title="The GitHub App is not configured on this installation"
-                description="Deploys from public Git URLs still work. An administrator must register a GitHub App and set the missing variables." />
-              <MetadataList label={{ position: 'start', width: 160 }}>
-                <MetadataListItem label="Missing variables"><Text type="code">{s.missing.join(', ')}</Text></MetadataListItem>
-                <MetadataListItem label="Webhook URL"><Text type="code">{s.webhook_url}</Text></MetadataListItem>
-                <MetadataListItem label="Setup URL"><Text type="code">{s.setup_url}</Text></MetadataListItem>
-              </MetadataList>
-            </VStack>
-          ) : (
-            <VStack gap={3}>
-              {installs.isLoading ? <Text color="secondary">Loading connected accounts…</Text> : installs.data?.length ? (
-                <Table<GitHubInstallation & Record<string, unknown>> idKey="id" density="compact"
-                  data={installs.data as (GitHubInstallation & Record<string, unknown>)[]} columns={[
-                    { key: 'account_login', header: 'Account', renderCell: (i) => <Text weight="semibold">{i.account_login}</Text> },
-                    { key: 'account_type', header: 'Type', renderCell: (i) => <Text>{i.account_type}</Text> },
-                    { key: 'suspended', header: 'Status', renderCell: (i) => (
-                      <StatusLabel variant={i.suspended ? 'warning' : 'success'} label={i.suspended ? 'Suspended' : 'Connected'} />) },
-                  ]} />
-              ) : <Text color="secondary">No GitHub accounts connected yet.</Text>}
-              {s.install_url ? (
-                <HStack><Button label={installs.data?.length ? 'Connect another account' : 'Connect GitHub account'} href={s.install_url} /></HStack>
-              ) : null}
-            </VStack>
-          )}
-        </QueryState>
+        <GitHubConnections orgId={orgId} />
         <MetadataList label={{ position: 'start', width: 160 }}>
           <MetadataListItem label="Permissions"><Text>Contents: read · Metadata: read · Commit statuses: read and write</Text></MetadataListItem>
-          <MetadataListItem label="Events"><Text>Push, Installation</Text></MetadataListItem>
+          <MetadataListItem label="Events"><Text>Push, Installation, Installation repositories</Text></MetadataListItem>
         </MetadataList>
       </SettingsSection>
       <SettingsSection title="Public Git" description="Any public HTTPS repository on an allowed Git host. No connection needed.">

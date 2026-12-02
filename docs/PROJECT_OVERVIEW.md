@@ -190,7 +190,7 @@ Full setup: [CUSTOM_DOMAIN.md](CUSTOM_DOMAIN.md).
   - it has memory and CPU limits;
   - it has its own private network, so apps can't reach each other or the platform.
 - **Secrets** (environment variables, tokens) are encrypted before being saved and are masked in logs.
-- **Only trusted repos** (the `TRUSTED_REPOS` list) can be built during the private beta, because the code runs on the owner's laptop.
+- **Each user builds only their own repositories.** A GitHub repository can be built only if the user's own GitHub App installation grants it (checked live with GitHub, and again before every clone with a token that can read only that one repository). Public Git URLs work for anyone. An operator can additionally lock builds to a `TRUSTED_REPOS` list with `REPOSITORY_POLICY=allowlist`. See [GITHUB_INTEGRATION.md](GITHUB_INTEGRATION.md).
 - **Permissions:** organizations have `owner`, `admin` and `member` roles. People from other organizations get "not found", so they can't even confirm that a resource exists.
 - **Audit log:** important actions (sign-in, deploy, delete, suspend and so on) are recorded.
 - **HTTPS everywhere** on the public domain, with HSTS and secure cookies.

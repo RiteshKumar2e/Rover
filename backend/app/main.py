@@ -52,6 +52,11 @@ async def lifespan(_app: FastAPI):
 
     log = logging.getLogger("rover")
     _report_database_source()
+    s = get_settings()
+    if s.trusted_repos.strip() and s.repository_policy != "allowlist":
+        log.info("TRUSTED_REPOS is set but REPOSITORY_POLICY=authorized, so it is not enforced: users can deploy "
+                 "public Git URLs and repositories their own GitHub App installation grants. "
+                 "Set REPOSITORY_POLICY=allowlist to restrict builds to TRUSTED_REPOS.")
     migrated = False
     try:
         from pathlib import Path

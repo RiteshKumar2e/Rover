@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -126,11 +126,15 @@ class GitHubInstallation(IdMixin, TimestampMixin, Base):
     installation_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
     account_login: Mapped[str] = mapped_column(String(255), nullable=False)
     account_type: Mapped[str] = mapped_column(String(20), default="User", nullable=False)
+    account_id: Mapped[int | None] = mapped_column(BigInteger)  # GitHub's numeric id; logins can be renamed
+    repository_selection: Mapped[str | None] = mapped_column(String(20))  # "all" | "selected"
+    connected_by_id: Mapped[str | None] = mapped_column(String(32))  # Rover user who linked it (audit only)
     suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class RepositoryConnection(IdMixin, TimestampMixin, Base):
     __tablename__ = "repository_connections"
+    __table_args__ = (Index("ix_repository_connections_installation_repo", "installation_id", "repo_full_name"),)
 
     service_id: Mapped[str] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), unique=True)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)  # github_app | public_git

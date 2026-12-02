@@ -213,6 +213,9 @@ def test_webhook_rejects_bad_signature(client, monkeypatch):
 
 
 def test_push_webhook_auto_deploys(user, jobs, monkeypatch):
+    from app.services import repo_access
+
+    monkeypatch.setattr(repo_access, "VERIFY", lambda inst, name: {"full_name": name, "private": False})
     s = get_settings()
     for k, v in {"github_app_id": "1", "github_app_private_key": "k", "github_webhook_secret": "whsec"}.items():
         monkeypatch.setattr(s, k, v)

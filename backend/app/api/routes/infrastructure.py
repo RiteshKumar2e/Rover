@@ -90,7 +90,8 @@ def infrastructure(_user: User = Depends(current_user), db: Session = Depends(ge
         "app_tunnel": _app_tunnel(),
         "beta": {
             "signup_restricted": bool(s.signup_allowlist.strip()),
-            "trusted_repos_only": bool(s.trusted_repos.strip()),
+            "trusted_repos_only": s.repository_policy == "allowlist",
+            "repository_policy": s.repository_policy,
             "service_tunnels": s.service_tunnels,
             "max_concurrent_builds": s.max_concurrent_builds,
             "build_timeout_seconds": s.build_timeout_seconds,
