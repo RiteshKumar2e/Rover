@@ -291,6 +291,14 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             context = os.path.normpath(os.path.join(checkout_dir, snapshot.get("root_directory") or ""))
             if not context.startswith(os.path.normpath(checkout_dir)) or not os.path.isdir(context):
                 raise RuntimeError(f"Root directory '{snapshot.get('root_directory')}' not found in repository")
+            root_dir = (snapshot.get("root_directory") or "").strip("/")
+            if (root_dir and snapshot.get("runtime") in ("node", "static", "auto")
+                    and not os.path.isfile(os.path.join(context, "package.json"))
+                    and os.path.isfile(os.path.join(checkout_dir, "package.json"))):
+                # e.g. Next.js' "app/" folder chosen as the root: the project (package.json) is one level up.
+                raise RuntimeError(f"Root directory '{root_dir}' has no package.json, but the repository root does. "
+                                   "Clear Root directory in Settings (the project root is the repository root), "
+                                   "then redeploy.")
 
             saved_runtime = snapshot.get("runtime") or "auto"
             repo_view = DirectoryRepo(context)

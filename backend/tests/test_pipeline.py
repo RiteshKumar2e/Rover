@@ -262,3 +262,18 @@ def test_stale_deployment_is_failed_and_service_released(user, jobs, docker):
     with SessionLocal() as db:
         assert db.get(Deployment, stale).status == "failed" and "worker stopped" in db.get(Deployment, stale).error_message
         assert db.get(Deployment, fresh).status == "building"
+
+
+def test_wrong_root_directory_explains_itself(user, jobs, docker):
+    svc_id, dep_id = _queued(user, jobs, root_directory="src")
+    real = docker.run
+
+    def clone_with_src(args, **kw):  # repository root has package.json; "src" exists but is not the project
+        res = real(args, **kw)
+        if args[0] == "git" and "clone" in args:
+            os.makedirs(os.path.join(args[-1], "src"), exist_ok=True)
+        return res
+    docker.run = clone_with_src
+    assert pipeline.build_and_deploy(dep_id) == "failed"
+    with SessionLocal() as db:
+        assert "Clear Root directory" in db.get(Deployment, dep_id).error_message
