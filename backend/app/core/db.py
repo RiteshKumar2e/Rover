@@ -85,8 +85,10 @@ _DISCONNECT_MARKERS = ("connection closed", "stream not found", "stream expired"
 
 
 def is_disconnect_error(exc: BaseException | None) -> bool:
+    """The connection's Turso stream is unusable: drop it from the pool so a retry gets a fresh one.
+    An idle-aborted transaction counts too: the stream keeps failing every later statement otherwise."""
     text = str(exc or "").lower()
-    return "hrana" in text and any(m in text for m in _DISCONNECT_MARKERS)
+    return "hrana" in text and (any(m in text for m in _DISCONNECT_MARKERS) or "idle for too long" in text)
 
 
 def is_transient_db_error(exc: BaseException) -> bool:
