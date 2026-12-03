@@ -27,6 +27,7 @@ services:
       # Same origin as the app: OAuth callbacks and cookies stay on rover.riteshkr.xyz/api.
       API_URL: https://rover.riteshkr.xyz
       CORS_ORIGINS: https://rover.riteshkr.xyz,https://app.riteshkr.xyz
+      TUNNEL_METRICS_URL: http://edge-tunnel:2000  # the named tunnel's metrics, for the Infrastructure page
       COOKIE_SECURE: "true"
       ENFORCE_HTTPS: "true"
       TRUST_CLOUDFLARE_HEADERS: "true"

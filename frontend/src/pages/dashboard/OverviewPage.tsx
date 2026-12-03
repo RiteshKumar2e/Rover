@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { poll } from '../../services/polling'
 import { AlertTriangle, Plus, Rocket, Server } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -44,7 +45,7 @@ export function OverviewPage() {
   usePageMeta('Overview')
   const orgId = useOrgId()
   const overview = useQuery({ queryKey: ['overview', orgId], queryFn: () => get<Overview>(`/api/orgs/${orgId}/overview`),
-    refetchInterval: 15_000 })
+    refetchInterval: poll(15_000) })
   return (
     <VStack gap={6}>
       <PageHeader

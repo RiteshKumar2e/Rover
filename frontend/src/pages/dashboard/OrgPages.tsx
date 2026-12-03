@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { poll } from '../../services/polling'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, Clock, Database, Plus, Workflow } from 'lucide-react'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -34,12 +35,13 @@ import { quotaValue } from '../../services/format'
 import type { Deployment, Domain, Notification, Service, Usage } from '../../types/api'
 import { ServicesTable } from './ProjectsPages'
 import { usePageMeta } from '../../hooks/usePageMeta'
+import { useIsNarrow } from '../../hooks/useIsNarrow'
 
 export function ServicesPage() {
   usePageMeta('Services')
   const orgId = useOrgId()
   const services = useQuery({ queryKey: ['services', orgId], queryFn: () => get<Service[]>(`/api/orgs/${orgId}/services`),
-    refetchInterval: 15_000 })
+    refetchInterval: poll(15_000) })
   return (
     <VStack gap={6}>
       <PageHeader title="Services" description="Web services and static sites in this workspace."
@@ -61,7 +63,7 @@ export function DeploymentsPage() {
   const orgId = useOrgId()
   const [status, setStatus] = useState<string>('all')
   const deploys = useQuery({
-    queryKey: ['org-deploys', orgId, status], refetchInterval: 10_000,
+    queryKey: ['org-deploys', orgId, status], refetchInterval: poll(10_000),
     queryFn: () => get<Deployment[]>(`/api/orgs/${orgId}/deploys?limit=100${status === 'all' ? '' : `&status=${status}`}`),
   })
   return (
@@ -102,7 +104,7 @@ export function DomainsPage() {
 export function UsagePage() {
   usePageMeta('Usage & Billing')
   const orgId = useOrgId()
-  const usage = useQuery({ queryKey: ['usage', orgId], queryFn: () => get<Usage>(`/api/orgs/${orgId}/usage`), refetchInterval: 60_000 })
+  const usage = useQuery({ queryKey: ['usage', orgId], queryFn: () => get<Usage>(`/api/orgs/${orgId}/usage`), refetchInterval: poll(60_000) })
   return (
     <VStack gap={6}>
       <PageHeader title="Usage & Billing" />
@@ -179,7 +181,7 @@ type NotificationRow = Notification & Record<string, unknown>
 export function NotificationsPage() {
   usePageMeta('Notifications')
   const qc = useQueryClient()
-  const list = useQuery({ queryKey: ['notifications'], queryFn: () => get<Notification[]>('/api/notifications'), refetchInterval: 30_000 })
+  const list = useQuery({ queryKey: ['notifications'], queryFn: () => get<Notification[]>('/api/notifications'), refetchInterval: poll(30_000) })
   const readAll = useMutation({ mutationFn: () => post('/api/notifications/read-all'),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) })
   const unread = list.data?.filter((n) => !n.read).length ?? 0
@@ -211,6 +213,7 @@ export function NotificationsPage() {
 
 export function SettingsPage() {
   usePageMeta('Settings')
+  const narrow = useIsNarrow()
   const { me, org, refresh } = useSession()
   const { mode, setMode } = useThemeMode()
   const [name, setName] = useState(org?.name ?? '')
@@ -225,7 +228,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" description="Your account and this workspace."
         breadcrumbs={[{ label: 'Workspace', href: '/dashboard' }, { label: 'Settings' }]} />
       <SettingsSection title="Account" description="The identity you are signed in with.">
-        <MetadataList label={{ position: 'start', width: 140 }}>
+        <MetadataList label={narrow ? { position: 'top' } : { position: 'start', width: 140 }}>
           <MetadataListItem label="Email"><Text>{me?.user.email}</Text></MetadataListItem>
           <MetadataListItem label="Status">
             <StatusLabel variant={me?.user.email_verified ? 'success' : 'warning'} label={me?.user.email_verified ? 'Verified' : 'Not verified'} />

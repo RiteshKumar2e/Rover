@@ -1,4 +1,5 @@
 import { useParams } from 'react-router-dom'
+import { poll } from '../../services/polling'
 import { useQuery } from '@tanstack/react-query'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Heading } from '@astryxdesign/core/Heading'
@@ -92,7 +93,7 @@ export function StatusPage() {
       const res = await fetch('/api/status')
       return (await res.json()) as { status: string; checks: Record<string, string> }
     },
-    refetchInterval: 30_000,
+    refetchInterval: poll(30_000),
     retry: false,
   })
   return (

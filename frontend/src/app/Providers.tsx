@@ -4,6 +4,7 @@ import { LinkProvider } from '@astryxdesign/core/Link'
 import { LayerProvider } from '@astryxdesign/core/Layer'
 // Registers the toast viewport that LayerProvider mounts (toasts are used across the dashboard).
 import '@astryxdesign/core/Toast'
+import { shouldRetry, retryDelay } from '../services/polling'
 import { ApiError } from '../services/api'
 import { markSessionExpired } from './sessionNotice'
 import { RouterLink } from './RouterLink'
@@ -27,7 +28,8 @@ export function makeQueryClient() {
     mutationCache: new MutationCache({ onError: onAuthError }),
     defaultOptions: {
       queries: {
-        retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2,
+        retry: shouldRetry,
+        retryDelay,
         refetchOnWindowFocus: false,
       },
     },

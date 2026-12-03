@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { poll } from '../services/polling'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -48,7 +49,6 @@ const NAV: { title: string; items: NavItem[]; adminOnly?: boolean }[] = [
     { label: 'Deployments', href: '/dashboard/deployments', icon: Rocket },
     { label: 'Domains', href: '/dashboard/domains', icon: Globe },
     { label: 'Usage', href: '/dashboard/usage', icon: Gauge },
-    { label: 'Infrastructure', href: '/dashboard/infrastructure', icon: Activity },
   ] },
   { title: 'Account', items: [
     { label: 'Integrations', href: '/dashboard/integrations', icon: Plug },
@@ -56,6 +56,7 @@ const NAV: { title: string; items: NavItem[]; adminOnly?: boolean }[] = [
     { label: 'Settings', href: '/dashboard/settings', icon: Settings },
   ] },
   { title: 'Administration', adminOnly: true, items: [
+    { label: 'Infrastructure', href: '/dashboard/infrastructure', icon: Activity },
     { label: 'Regions', href: '/dashboard/admin/regions', icon: MapPin },
   ] },
 ]
@@ -174,7 +175,7 @@ function Notifications() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const list = useQuery({ queryKey: ['notifications'], queryFn: () => get<Notification[]>('/api/notifications'),
-    refetchInterval: 30_000 })
+    refetchInterval: poll(30_000) })
   const readAll = useMutation({ mutationFn: () => post('/api/notifications/read-all'),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) })
   const unread = list.data?.filter((n) => !n.read).length ?? 0
@@ -208,7 +209,7 @@ function Notifications() {
   )
 }
 
-function ProjectSelector() {
+function ProjectSelector({ fullWidth = false }: { fullWidth?: boolean }) {
   const orgId = useOrgId()
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -218,11 +219,11 @@ function ProjectSelector() {
   return (
     <Selector
       label="Project"
-      isLabelHidden
+      isLabelHidden={!fullWidth}
       size="sm"
-      variant="ghost"
+      variant={fullWidth ? undefined : 'ghost'}
       placeholder="All projects"
-      width={180}
+      width={fullWidth ? '100%' : 180}
       value={current ?? undefined}
       emptyText="No projects yet"
       options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
@@ -268,6 +269,40 @@ function UserMenu({ compact }: { compact: boolean }) {
         onClick={async () => { await logout(); navigate('/', { replace: true }) }} />
     </DropdownMenu>
   )
+}
+
+/** Workspace + project switchers and New service, shown under the top bar on narrow screens. */
+function MobileContextBar() {
+  const { me, org, setOrgId } = useSession()
+  return (
+    <VStack gap={2} paddingBlockEnd={4}>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <Selector label="Workspace" size="sm" width="100%"
+          value={org?.id} options={(me?.organizations ?? []).map((o) => ({ value: o.id, label: o.name }))}
+          onChange={(id) => id && setOrgId(id)} />
+        <ProjectSelector fullWidth />
+      </HStack>
+      <HStack gap={2} vAlign="center">
+        <SearchBox fullWidth />
+        <Button label="New service" variant="primary" size="sm" icon={<Icon icon={Plus} size="sm" />}
+          href="/dashboard/services/new" />
+      </HStack>
+    </VStack>
+  )
+}
+
+/** Each page opens at the top: the shell scrolls its content area, which the router does not reset. */
+function ScrollReset() {
+  const { pathname } = useLocation()
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (window.scrollY > 0) window.scrollTo(0, 0)
+    for (let el = ref.current?.parentElement ?? null; el; el = el.parentElement) {
+      const overflow = getComputedStyle(el).overflowY
+      if ((overflow === 'auto' || overflow === 'scroll') && el.scrollTop > 0) el.scrollTop = 0
+    }
+  }, [pathname])
+  return <VStack ref={ref} aria-hidden="true" />
 }
 
 function DashboardTopNav() {
@@ -344,7 +379,8 @@ export function DashboardLayout() {
   return (
     <AppShell topNav={<DashboardTopNav />} sideNav={<Sidebar />} banner={<VStack><ConsentBanner /><VerifyBanner /></VStack>} contentPadding={narrow ? 4 : 6}
       variant="section">
-      {narrow ? <VStack paddingBlockEnd={4}><SearchBox fullWidth /></VStack> : null}
+      <ScrollReset />
+      {narrow ? <MobileContextBar /> : null}
       <Outlet />
     </AppShell>
   )

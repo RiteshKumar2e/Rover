@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { poll } from '../../services/polling'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, Copy, Download, Eraser, Maximize2, Minimize2, Pause, Play } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -290,7 +291,7 @@ export function LogViewer({ serviceId, initialStream = 'build', initialDeploymen
   serviceId: string; initialStream?: Stream; initialDeploymentId?: string | null
 }) {
   const [stream, setStream] = useState<Stream>(initialStream)
-  const deploys = useQuery({ queryKey: ['deploys', serviceId], refetchInterval: 5000,
+  const deploys = useQuery({ queryKey: ['deploys', serviceId], refetchInterval: poll(5000),
     queryFn: () => get<Deployment[]>(`/api/services/${serviceId}/deploys?limit=30`) })
   const [depId, setDepId] = useState<string | null>(initialDeploymentId)
   const selected = depId ?? deploys.data?.[0]?.id ?? null

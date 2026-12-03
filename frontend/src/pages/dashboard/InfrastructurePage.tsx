@@ -1,4 +1,7 @@
+import { Navigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { useSession } from '../../app/session'
+import { poll } from '../../services/polling'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Card } from '@astryxdesign/core/Card'
 import { Code } from '@astryxdesign/core/Code'
@@ -6,7 +9,7 @@ import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Link } from '@astryxdesign/core/Link'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
-import { Table } from '@astryxdesign/core/Table'
+import { Table, proportional } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { Timestamp } from '@astryxdesign/core/Timestamp'
 import { VStack } from '@astryxdesign/core/VStack'
@@ -16,6 +19,7 @@ import { StatusLabel } from '../../components/Status'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { get } from '../../services/api'
 import { bytes } from '../../services/format'
+import { notFuture } from '../../services/polling'
 
 interface WorkerInfo {
   region: string
@@ -41,7 +45,7 @@ interface InfraStatus {
   queue: { ok: boolean; error: string | null }
   workers: WorkerInfo[]
   jobs: { queued: number; running: number }
-  app_tunnel: { running: boolean; url: string | null; error: string | null }
+  app_tunnel: { running: boolean; kind?: 'quick' | 'named' | null; url: string | null; error: string | null }
   beta: { signup_restricted: boolean; trusted_repos_only: boolean; repository_policy?: 'authorized' | 'allowlist'; service_tunnels: boolean; max_concurrent_builds: number; build_timeout_seconds: number }
 }
 
@@ -50,8 +54,11 @@ type WorkerRow = WorkerInfo & { id: string } & Record<string, unknown>
 /** What is actually running on the machine that hosts Rover. Every value is measured on request. */
 export function InfrastructurePage() {
   usePageMeta('Infrastructure')
+  const { me } = useSession()
   const status = useQuery({ queryKey: ['infrastructure'], queryFn: () => get<InfraStatus>('/api/infrastructure'),
-    refetchInterval: 15_000 })
+    enabled: !!me?.user.is_admin,
+    refetchInterval: poll(15_000) })
+  if (me && !me.user.is_admin) return <Navigate to="/dashboard" replace />
   return (
     <VStack gap={6} maxWidth={1100}>
       <PageHeader title="Infrastructure" description="Live status of the machine and services that run Rover. Refreshes every 15 seconds."
@@ -100,7 +107,7 @@ export function InfrastructurePage() {
                   <VStack gap={2}>
                     <Heading level={3}>Public access</Heading>
                     <StatusLabel variant={s.app_tunnel.url ? 'success' : 'neutral'}
-                      label={s.app_tunnel.url ? 'Cloudflare Quick Tunnel up' : 'No public URL'} />
+                      label={s.app_tunnel.url ? (s.app_tunnel.kind === 'named' ? 'Cloudflare Tunnel connected' : 'Cloudflare Quick Tunnel up') : 'No public URL'} />
                     {s.app_tunnel.url ? <Link href={s.app_tunnel.url} isExternalLink>{s.app_tunnel.url.replace('https://', '')}</Link>
                       : <Text type="supporting">{s.app_tunnel.error}</Text>}
                     <Text type="supporting">
@@ -115,19 +122,19 @@ export function InfrastructurePage() {
                 {s.workers.length === 0 ? <Text color="secondary">No worker heartbeats.</Text> : (
                   <Table<WorkerRow> idKey="id" density="compact"
                     data={s.workers.map((w) => ({ ...w, id: `${w.region}:${w.host}` })) as WorkerRow[]} columns={[
-                      { key: 'host', header: 'Worker', renderCell: (w) => (
+                      { key: 'host', width: proportional(1, { minWidth: 160 }), header: 'Worker', renderCell: (w) => (
                         <VStack gap={0.5}><Text weight="semibold">{w.region}</Text><Code>{w.host ?? '—'}</Code></VStack>) },
-                      { key: 'docker', header: 'Docker', renderCell: (w) => (
+                      { key: 'docker', width: proportional(1, { minWidth: 160 }), header: 'Docker', renderCell: (w) => (
                         w.docker === undefined ? <Text color="secondary">Old worker version</Text>
                           : <StatusLabel variant={w.docker ? 'success' : 'error'} label={w.docker ? `Engine ${w.docker_version}` : (w.error ?? 'Unreachable')} />) },
-                      { key: 'memory_total_bytes', header: 'Resources', renderCell: (w) => (
+                      { key: 'memory_total_bytes', width: proportional(1, { minWidth: 150 }), header: 'Resources', renderCell: (w) => (
                         <Text hasTabularNumbers>{w.memory_total_bytes ? `${bytes(w.memory_total_bytes)} RAM · ${w.cpus} CPUs` : '—'}</Text>) },
-                      { key: 'containers_running', header: 'Containers', renderCell: (w) => (
+                      { key: 'containers_running', width: proportional(1, { minWidth: 220 }), header: 'Containers', renderCell: (w) => (
                         <Text hasTabularNumbers>{w.containers_running ?? '—'} running · {w.service_containers ?? '—'} services · {w.tunnel_containers ?? '—'} tunnels</Text>) },
-                      { key: 'builds_running', header: 'Builds', renderCell: (w) => (
+                      { key: 'builds_running', width: proportional(1, { minWidth: 90 }), header: 'Builds', renderCell: (w) => (
                         <Text hasTabularNumbers>{w.builds_running ?? 0} of {w.build_slots ?? 1}</Text>) },
-                      { key: 'at', header: 'Last heartbeat', renderCell: (w) => (
-                        w.at ? <Timestamp value={w.at} format="relative" /> : <Text color="secondary">—</Text>) },
+                      { key: 'at', width: proportional(1, { minWidth: 130 }), header: 'Last heartbeat', renderCell: (w) => (
+                        w.at ? <Timestamp value={notFuture(w.at) as string} format="relative" /> : <Text color="secondary">—</Text>) },
                     ]} />
                 )}
                 {docker?.memory_total_bytes ? (
@@ -136,7 +143,7 @@ export function InfrastructurePage() {
                   </Text>
                 ) : null}
               </VStack>
-              <Text type="supporting">Measured <Timestamp value={s.generated_at} format="relative" /> · environment {s.environment}</Text>
+              <Text type="supporting">Measured <Timestamp value={notFuture(s.generated_at) as string} format="relative" /> · environment {s.environment}</Text>
             </VStack>
           )
         }}

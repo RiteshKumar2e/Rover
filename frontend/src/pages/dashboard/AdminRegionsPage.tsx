@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { poll } from '../../services/polling'
 import { Navigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -34,7 +35,7 @@ export function AdminRegionsPage() {
   const { me } = useSession()
   const qc = useQueryClient()
   const regions = useQuery({ queryKey: ['admin-regions'], queryFn: () => get<RegionCatalog>('/api/admin/regions'),
-    refetchInterval: 15_000, enabled: !!me?.user.is_admin })
+    refetchInterval: poll(15_000), enabled: !!me?.user.is_admin })
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Partial<RegionInfo> }) => patch(`/api/admin/regions/${id}`, body),
     onSettled: () => {

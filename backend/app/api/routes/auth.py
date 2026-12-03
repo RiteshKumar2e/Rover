@@ -51,8 +51,11 @@ def _dummy_hash() -> str:
 
 
 def user_out(u: User) -> UserOut:
+    from app.api.deps import is_platform_admin
+
     return UserOut(id=u.id, email=u.email, name=u.name, email_verified=u.email_verified_at is not None,
-                   is_admin=u.is_admin, created_at=u.created_at)
+                   is_admin=is_platform_admin(u), has_password=u.password_hash != NO_PASSWORD,
+                   created_at=u.created_at)
 
 
 def me_out(db: Session, u: User) -> MeOut:
@@ -230,11 +233,12 @@ def session(request: Request, db: Session = Depends(get_db)):
 @router.post("/change-password", status_code=204, dependencies=[Depends(limit_auth)])
 def change_password(body: ChangePasswordIn, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
-    if not verify_password(user.password_hash, body.current_password):
+    first_password = user.password_hash == NO_PASSWORD
+    if not first_password and not verify_password(user.password_hash, body.current_password):
         audit(db, "user.password_change_failed", actor_id=user.id, ip=client_ip(request))
         db.commit()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
-    if verify_password(user.password_hash, body.new_password):
+    if not first_password and verify_password(user.password_hash, body.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a password different from the current one")
     user.password_hash = hash_password(body.new_password)
     # Sign out every other device; keep this session.
@@ -242,7 +246,8 @@ def change_password(body: ChangePasswordIn, request: Request, user: User = Depen
     for s in db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))):
         if current is None or s.id != current.id:
             s.revoked_at = utcnow()
-    audit(db, "user.password_changed", actor_id=user.id, ip=client_ip(request))
+    audit(db, "user.password_set" if first_password else "user.password_changed", actor_id=user.id,
+          ip=client_ip(request))
     db.commit()
     return Response(status_code=204)
 

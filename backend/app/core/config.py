@@ -112,6 +112,9 @@ class Settings(BaseSettings):
     # ---- Private beta controls (comma-separated; empty = no restriction) ----------------------------
     # Who may create an account: full emails or "@domain". Applies to password and GitHub/Google sign-up.
     signup_allowlist: str = Field(default="", alias="SIGNUP_ALLOWLIST")
+    # Operators of this Rover installation (comma-separated emails). They see the Infrastructure and
+    # Administration pages; everyone else only sees their own workspaces.
+    platform_admins: str = Field(default="", alias="PLATFORM_ADMINS")
     # Which repositories may be deployed:
     #   authorized (default): any public Git URL, and GitHub repositories the organization's own GitHub App
     #     installation can access (checked live with GitHub on create and on every build).
@@ -176,6 +179,9 @@ class Settings(BaseSettings):
         rules = self._list(self.signup_allowlist)
         email = email.lower()
         return not rules or any(email == r or (r.startswith("@") and email.endswith(r)) for r in rules)
+
+    def is_platform_admin_email(self, email: str) -> bool:
+        return email.lower() in self._list(self.platform_admins)
 
     def repo_trusted(self, full_name: str) -> bool:
         """Operator allowlist. Only consulted with REPOSITORY_POLICY=allowlist; an empty list then allows nothing."""

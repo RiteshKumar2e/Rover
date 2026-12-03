@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { poll } from '../../services/polling'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
@@ -56,7 +57,7 @@ function OverviewTab({ svc, deploys, onLogs, onTab }: {
   svc: Service; deploys: Deployment[] | undefined; onLogs: (id?: string) => void; onTab: (t: TabKey) => void
 }) {
   const latest = deploys?.[0]
-  const metrics = useQuery({ queryKey: ['metrics', svc.id], refetchInterval: 30_000, enabled: svc.kind === 'web_service',
+  const metrics = useQuery({ queryKey: ['metrics', svc.id], refetchInterval: poll(30_000), enabled: svc.kind === 'web_service',
     queryFn: () => get<Metrics>(`/api/services/${svc.id}/metrics?hours=1`) })
   const m = metrics.data?.latest
   return (
@@ -180,7 +181,7 @@ function RegionName({ id, short = false }: { id: string; short?: boolean }) {
 }
 
 function MetricsTab({ serviceId }: { serviceId: string }) {
-  const metrics = useQuery({ queryKey: ['metrics', serviceId], refetchInterval: 30_000,
+  const metrics = useQuery({ queryKey: ['metrics', serviceId], refetchInterval: poll(30_000),
     queryFn: () => get<Metrics>(`/api/services/${serviceId}/metrics?hours=1`) })
   return (
     <QueryState query={metrics}>

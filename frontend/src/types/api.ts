@@ -6,6 +6,7 @@ export interface User {
   name: string
   email_verified: boolean
   is_admin: boolean
+  has_password?: boolean
   created_at: string
 }
 

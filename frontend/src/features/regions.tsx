@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { poll } from '../services/polling'
 import { Selector } from '@astryxdesign/core/Selector'
 import { get } from '../services/api'
 
@@ -53,7 +54,7 @@ export function useRegions() {
   return useQuery({
     queryKey: ['regions', countryHint()],
     queryFn: () => get<RegionCatalog>(`/api/regions?country=${countryHint()}`),
-    refetchInterval: 30_000, // worker availability changes; keep the list honest
+    refetchInterval: poll(30_000), // worker availability changes; keep the list honest
   })
 }
 

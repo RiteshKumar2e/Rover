@@ -70,11 +70,12 @@ def test_turso_database_url_alias(monkeypatch):
     assert Settings().database_url == "libsql://rover-acme.turso.io"
 
 
-def test_infrastructure_status_reports_real_state(user):
+def test_infrastructure_status_reports_real_state(user, monkeypatch):
+    monkeypatch.setattr(get_settings(), "platform_admins", "ada@example.com")  # operators only
     data = user["client"].get("/api/infrastructure").json()
     assert data["database"]["ok"] and data["database"]["kind"] == "test" and data["database"]["latency_ms"] is not None
     assert data["queue"]["ok"] is False and "Redis unreachable" in data["queue"]["error"]  # tests point at a dead port
-    assert data["workers"] == [] and data["app_tunnel"]["running"] is False
+    assert data["workers"] == [] and data["app_tunnel"]["running"] is False and data["app_tunnel"]["url"] is None
     assert data["beta"]["max_concurrent_builds"] == 1
     assert make_client().get("/api/infrastructure").status_code == 401
 

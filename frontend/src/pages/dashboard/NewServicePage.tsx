@@ -12,6 +12,8 @@ import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Grid } from '@astryxdesign/core/Grid'
 import { SelectableCard } from '@astryxdesign/core/SelectableCard'
+// Radio semantics for mutually exclusive cards (what Astryx's own card group provides).
+import { SelectableCardInputContext } from '@astryxdesign/core/internal/selectable-card'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
@@ -341,9 +343,9 @@ export function NewServicePage() {
         breadcrumbs={[{ label: 'Services', href: '/dashboard/services' }, { label: 'New service' }]} />
       <Stepper activeStep={step} label="Create service" onStepClick={created ? undefined : (i) => i < step && setStep(i)}>
         <Step step={0} label="Source" />
-        <Step step={1} label="Configure" />
-        <Step step={2} label="Review" />
-        <Step step={3} label="Deploy" />
+        <Step step={1} label="Configure" isDisabled={!created && step < 1} />
+        <Step step={2} label="Review" isDisabled={!created && step < 2} />
+        <Step step={3} label="Deploy" isDisabled={!created && step < 3} />
       </Stepper>
 
       {!me?.user.email_verified ? (
@@ -355,7 +357,8 @@ export function NewServicePage() {
           <VStack gap={5}>
             <VStack gap={3}>
               <Heading level={2}>Service type</Heading>
-              <Grid columns={{ minWidth: 240, max: 2 }} gap={3}>
+              <Grid columns={{ minWidth: 240, max: 2 }} gap={3} role="radiogroup" aria-label="Service type">
+                <SelectableCardInputContext value={{ type: 'radio', name: 'service-type', value: 'web_service' }}>
                 <SelectableCard label="Web service" isSelected={serviceType === 'web_service'}
                   onChange={() => setServiceType('web_service')}>
                   <VStack gap={1}>
@@ -363,6 +366,8 @@ export function NewServicePage() {
                     <Text type="supporting">A server that listens on $PORT: APIs, server-rendered apps. Node.js, Python, Go, Rust, Java or Docker.</Text>
                   </VStack>
                 </SelectableCard>
+                </SelectableCardInputContext>
+                <SelectableCardInputContext value={{ type: 'radio', name: 'service-type', value: 'static_site' }}>
                 <SelectableCard label="Static site" isSelected={serviceType === 'static_site'}
                   onChange={() => setServiceType('static_site')}>
                   <VStack gap={1}>
@@ -370,6 +375,7 @@ export function NewServicePage() {
                     <Text type="supporting">Build output (HTML, CSS, JS) served by Rover with SPA routing. Vite, React, Angular, Astro…</Text>
                   </VStack>
                 </SelectableCard>
+                </SelectableCardInputContext>
               </Grid>
               <Text type="supporting">Background workers, cron jobs and private services are not available yet.</Text>
             </VStack>

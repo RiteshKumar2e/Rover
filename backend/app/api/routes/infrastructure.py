@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_user
+from app.api.deps import admin_user
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models import User, WorkerJob
@@ -64,18 +64,25 @@ def _queue_and_workers() -> tuple[dict, list[dict]]:
 
 def _app_tunnel() -> dict:
     """The Rover app's own Quick Tunnel (docker compose profile "tunnel"), read from cloudflared metrics."""
-    base = get_settings().tunnel_metrics_url.rstrip("/")
+    s = get_settings()
+    base = s.tunnel_metrics_url.rstrip("/")
     try:
         resp = httpx.get(f"{base}/quicktunnel", timeout=2)
         host = resp.json().get("hostname") if resp.status_code == 200 else None
-        return {"running": True, "url": f"https://{host}" if host else None,
-                "error": None if host else "Tunnel is starting; no hostname yet"}
+        if host:
+            return {"running": True, "kind": "quick", "url": f"https://{host}", "error": None}
+        # A named tunnel (compose.edge.yml) has no quick-tunnel hostname; it serves APP_URL once connected.
+        ready = httpx.get(f"{base}/ready", timeout=2)
+        if ready.status_code == 200:
+            return {"running": True, "kind": "named", "url": s.app_url, "error": None}
+        return {"running": True, "kind": None, "url": None, "error": "Tunnel is starting; not connected yet"}
     except Exception:  # noqa: BLE001
-        return {"running": False, "url": None, "error": "Not running (start it with scripts\\start-tunnel.ps1)"}
+        return {"running": False, "kind": None, "url": None, "error": "No Cloudflare tunnel is reachable from the API"}
 
 
 @router.get("/infrastructure")
-def infrastructure(_user: User = Depends(current_user), db: Session = Depends(get_db)):
+def infrastructure(_user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Host, database and queue internals: operators (PLATFORM_ADMINS) only."""
     s = get_settings()
     queue, workers = _queue_and_workers()
     jobs = dict(db.execute(select(WorkerJob.status, func.count()).where(

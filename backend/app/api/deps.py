@@ -28,8 +28,15 @@ def verified_user(user: User = Depends(current_user)) -> User:
     return user
 
 
+def is_platform_admin(user: User) -> bool:
+    """An operator: flagged in the database, or listed in PLATFORM_ADMINS."""
+    from app.core.config import get_settings
+
+    return bool(user.is_admin) or get_settings().is_platform_admin_email(user.email)
+
+
 def admin_user(user: User = Depends(current_user)) -> User:
-    if not user.is_admin:
+    if not is_platform_admin(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin only")
     return user
 

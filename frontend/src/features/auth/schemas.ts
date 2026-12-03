@@ -33,3 +33,7 @@ export const changePasswordSchema = z
   .refine((v) => v.password === v.confirm, { message: 'Passwords do not match', path: ['confirm'] })
   .refine((v) => v.password !== v.current, { message: 'Choose a different password', path: ['password'] })
 export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
+/** Accounts created with Google/GitHub have no password yet: no current password to confirm. */
+export const setPasswordSchema = z
+  .object({ current: z.string(), password, confirm: z.string() })
+  .refine((v) => v.password === v.confirm, { message: 'Passwords do not match', path: ['confirm'] })

@@ -59,7 +59,8 @@ class ResetPasswordIn(TokenIn):
 
 
 class ChangePasswordIn(BaseModel):
-    current_password: str = Field(min_length=1, max_length=PASSWORD_MAX)
+    # Empty only for accounts that have no password yet (signed up with Google/GitHub).
+    current_password: str = Field(default="", max_length=PASSWORD_MAX)
     new_password: str = Field(max_length=PASSWORD_MAX)
 
     _pw = field_validator("new_password")(classmethod(lambda cls, v: check_password(v)))
@@ -79,6 +80,7 @@ class UserOut(BaseModel):
     name: str
     email_verified: bool
     is_admin: bool
+    has_password: bool = True  # False for accounts created with Google/GitHub that never set one
     created_at: datetime
 
 

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { poll } from '../../services/polling'
 import { useQuery } from '@tanstack/react-query'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { HStack } from '@astryxdesign/core/HStack'
@@ -26,7 +27,7 @@ const FILTERS = [
 /** Chronological service history from stored deploy events and audit records. */
 export function EventsTab({ serviceId, onLogs }: { serviceId: string; onLogs: (deploymentId: string) => void }) {
   const [filter, setFilter] = useState<string>('all')
-  const activity = useQuery({ queryKey: ['activity', serviceId], refetchInterval: 10_000,
+  const activity = useQuery({ queryKey: ['activity', serviceId], refetchInterval: poll(10_000),
     queryFn: () => get<ActivityItem[]>(`/api/services/${serviceId}/activity?limit=200`) })
   const rows = useMemo(
     () => (activity.data ?? []).filter((i) => filter === 'all' || i.kind === filter || (filter === 'deploy' && i.kind === 'deployment')),
