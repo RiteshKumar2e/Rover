@@ -244,7 +244,7 @@ function UserMenu({ compact }: { compact: boolean }) {
             icon={<Icon icon={UserRound} />} /> }
         : { button: { label, variant: 'ghost' as const, size: 'sm' as const } })}
       alignment="end" menuWidth={240}>
-      <DropdownMenuItem label={me?.user.email ?? ''} description="Signed in" isDisabled />
+      <DropdownMenuItem className="user-menu-email" label={me?.user.email ?? ''} description="Signed in" isDisabled />
       <DropdownMenuDivider />
       {compact && (me?.organizations.length ?? 0) > 1 ? (
         <>
