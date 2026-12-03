@@ -57,9 +57,11 @@ def _sh(cmd: str) -> str:
     return json.dumps(["/bin/sh", "-c", cmd])
 
 
-def _with_build_env(cmd: str, caches: str = "") -> str:
+def _with_build_env(cmd: str, caches: str = "", uid: int | None = None) -> str:
     # The env file holds `export KEY='value'` lines; sourcing it scopes vars to this RUN only.
-    return "RUN --mount=type=secret,id=rover_env,required=false " + caches + _sh(
+    # Secrets mount root-only (0400) by default: a build that runs as the non-root user must own it.
+    owner = f",uid={uid},gid={uid},mode=0400" if uid is not None else ""
+    return f"RUN --mount=type=secret,id=rover_env,required=false{owner} " + caches + _sh(
         f"if [ -f /run/secrets/rover_env ]; then . /run/secrets/rover_env; fi; {cmd}"
     )
 
@@ -112,7 +114,7 @@ def render_dockerfile(spec: BuildSpec) -> str:
             "USER rover",
         ]
         if spec.build_command:
-            lines.append(_with_build_env(spec.build_command, _node_caches(spec, "/home/rover", RUNTIME_UID)))
+            lines.append(_with_build_env(spec.build_command, _node_caches(spec, "/home/rover", RUNTIME_UID), RUNTIME_UID))
         # Only for the running app: during the build it would make npm/pnpm/yarn skip devDependencies
         # (TypeScript, Tailwind, bundlers) that most build scripts need.
         lines += ["ENV NODE_ENV=production", f"ENV PORT={spec.port}", f"EXPOSE {spec.port}",
@@ -133,7 +135,7 @@ def render_dockerfile(spec: BuildSpec) -> str:
             "USER rover",
         ]
         if spec.build_command:
-            lines.append(_with_build_env(spec.build_command))
+            lines.append(_with_build_env(spec.build_command, uid=RUNTIME_UID))
         start = spec.start_command or "python main.py"
         if "gunicorn" in start:
             lines.append(f"RUN {_sh('pip show gunicorn >/dev/null 2>&1 || pip install gunicorn')}")

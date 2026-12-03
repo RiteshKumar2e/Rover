@@ -51,3 +51,11 @@ def test_server_rendered_next_cannot_be_a_static_site(tmp_path):
     (tmp_path / "next.config.mjs").write_text("export default { output: 'export' }", encoding="utf-8")
     d = detect_for_runtime(DirectoryRepo(str(tmp_path)), "static")
     assert d.supported and d.publish_directory == "out"
+
+
+def test_build_env_secret_readable_by_non_root_build_user():
+    for runtime in ("node", "python"):
+        df = render_dockerfile(BuildSpec(runtime=runtime, build_command="true", start_command="x"))
+        assert "--mount=type=secret,id=rover_env,required=false,uid=10001,gid=10001,mode=0400" in df, runtime
+    static = render_dockerfile(BuildSpec(runtime="static", build_command="npm run build", publish_directory="dist"))
+    assert "id=rover_env,required=false " in static  # root build stage: default root-only mount is fine
