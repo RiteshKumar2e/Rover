@@ -22,7 +22,7 @@ import { QueryState } from '../../components/QueryState'
 import { ServiceStatusLabel } from '../../components/Status'
 import { ApiError, get, patch, post } from '../../services/api'
 import type { Project, Service } from '../../types/api'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { ProjectDangerZone, ProjectStatus, useProjectLifecycle } from '../../features/project/ProjectLifecycle'
 
 type ProjectRow = Project & Record<string, unknown>

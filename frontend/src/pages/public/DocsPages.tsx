@@ -17,8 +17,8 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
-import { useIsNarrow } from '../../hooks/useIsNarrow'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { useIsNarrow } from '../../lib/useIsNarrow'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { DOC_CATEGORIES, DOCS, docBySlug, type DocBlock, type DocPage } from '../../site/docs'
 
 const anchor = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')

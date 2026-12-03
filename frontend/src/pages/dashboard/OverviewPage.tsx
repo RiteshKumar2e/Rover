@@ -22,7 +22,7 @@ import { DeploymentsTable } from '../../features/service/DeploymentsTable'
 import { get } from '../../services/api'
 import { actionLabel } from '../../services/format'
 import type { Overview } from '../../types/api'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 
 function Stat({ label, value, hint, icon }: {
   label: string; value: number | string; hint?: string; icon: typeof Server

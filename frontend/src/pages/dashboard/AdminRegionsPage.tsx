@@ -15,7 +15,7 @@ import { useSession } from '../../app/session'
 import { PageHeader } from '../../components/PageHeader'
 import { QueryState } from '../../components/QueryState'
 import { regionLabel, type RegionCatalog, type RegionInfo } from '../../features/regions'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { ApiError, get, patch } from '../../services/api'
 
 type Row = RegionInfo & Record<string, unknown>

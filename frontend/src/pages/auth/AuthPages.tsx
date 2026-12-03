@@ -21,7 +21,7 @@ import {
 } from '../../features/auth/schemas'
 import { ApiError, get, post } from '../../services/api'
 import type { Me } from '../../types/api'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { ConsentBanner } from '../../features/consent'
 import { TURNSTILE_SITE_KEY, Turnstile, type TurnstileAction } from '../../features/auth/Turnstile'

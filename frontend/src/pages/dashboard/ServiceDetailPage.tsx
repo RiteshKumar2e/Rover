@@ -44,7 +44,7 @@ import { Code } from '@astryxdesign/core/Code'
 import { Table } from '@astryxdesign/core/Table'
 import { DetectionSummary } from '../../features/buildConfig'
 import { runtimeLabel, suggestedValue } from '../../features/buildConfigModel'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 
 const TABS = ['overview', 'events', 'deploys', 'logs', 'metrics', 'environment', 'domains', 'settings'] as const
 type TabKey = (typeof TABS)[number]

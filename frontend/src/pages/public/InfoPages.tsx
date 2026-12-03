@@ -18,7 +18,7 @@ import type { Plan } from '../../types/api'
 import { Band, CTABand, FAQ, SpecTable, type Cell } from '../../site/blocks'
 import { PageHeader } from '../../components/PageHeader'
 import { CONTACT_EMAIL, LAST_UPDATED, LEGAL_ENTITY, PRIVACY, TERMS } from '../../features/legal'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 
 function Page({ children }: { children: React.ReactNode }) {
   return (

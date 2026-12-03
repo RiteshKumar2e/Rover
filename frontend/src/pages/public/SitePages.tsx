@@ -15,7 +15,7 @@ import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { CONTACT_EMAIL } from '../../features/legal'
 import {
   AvailabilityBadge, Band, CTABand, CheckList, FeatureGrid, FlowDiagram, PageHero, SectionHeading, SpecTable, Split,

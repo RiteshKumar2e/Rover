@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Section } from '@astryxdesign/core/Section'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 
 export function NotFoundPage() {
   usePageMeta('Page not found', 'The page you were looking for does not exist.')

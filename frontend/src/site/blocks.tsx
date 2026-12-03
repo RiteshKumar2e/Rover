@@ -13,7 +13,7 @@ import { Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
-import { useIsNarrow } from '../hooks/useIsNarrow'
+import { useIsNarrow } from '../lib/useIsNarrow'
 import { AVAILABILITY_LABEL, type Availability } from './nav'
 
 export const CONTENT_WIDTH = 1120

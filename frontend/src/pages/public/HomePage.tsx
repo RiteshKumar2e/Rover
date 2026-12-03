@@ -2,7 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { PlanCards } from '../../features/PlanCards'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { ArchitectureDrawing } from '../../site/architecture/ArchitectureDrawing'
 import { Reveal } from '../../site/motion'
 import { AVAILABILITY_LABEL, DEVELOPERS, PLATFORM } from '../../site/nav'

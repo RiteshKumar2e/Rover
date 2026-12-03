@@ -34,8 +34,8 @@ import { get, patch, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
 import type { Deployment, Domain, Notification, Service, Usage } from '../../types/api'
 import { ServicesTable } from './ProjectsPages'
-import { usePageMeta } from '../../hooks/usePageMeta'
-import { useIsNarrow } from '../../hooks/useIsNarrow'
+import { usePageMeta } from '../../lib/usePageMeta'
+import { useIsNarrow } from '../../lib/useIsNarrow'
 
 export function ServicesPage() {
   usePageMeta('Services')

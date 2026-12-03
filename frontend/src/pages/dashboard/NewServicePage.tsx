@@ -31,7 +31,7 @@ import { quotaValue } from '../../services/format'
 import type { Deployment, GitHubInstallation, GitHubRepo, GitHubStatus, OverridableField, Plan, Project, Runtime, Service } from '../../types/api'
 import { DetectionSummary, FieldHint, InspectionNotes } from '../../features/buildConfig'
 import { RUNTIMES, rootOptions, runtimeLabel, suggestedValue, useInspection } from '../../features/buildConfigModel'
-import { usePageMeta } from '../../hooks/usePageMeta'
+import { usePageMeta } from '../../lib/usePageMeta'
 import { selectionLabel } from '../../features/github/GitHubConnections'
 
 function repoDescription(r: GitHubRepo): string {
