@@ -11,6 +11,9 @@ from datetime import datetime, timezone
 
 from arq import cron
 from arq.connections import RedisSettings
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
+from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
 from app.core.config import get_settings
 from app.services.regions import HEARTBEAT_TTL, heartbeat_key, queue_name
@@ -88,6 +91,13 @@ class WorkerSettings:
     on_startup = on_startup
     queue_name = queue_name(get_settings().region)  # this host only takes its own region's jobs
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
+    # A busy host (e.g. during a Next.js build) can make Docker's DNS or Redis answer slowly. ARQ exits on a
+    # failed reconnect, which kills every job in flight, so ride out short hiccups instead (~1 minute).
+    redis_settings.conn_timeout, redis_settings.conn_retries, redis_settings.conn_retry_delay = 10, 12, 5
+    # ...and while running: redis-py retries each command with backoff instead of raising on the first timeout.
+    redis_settings.retry_on_timeout = True
+    redis_settings.retry_on_error = [RedisConnectionError, RedisTimeoutError, TimeoutError, OSError]
+    redis_settings.retry = Retry(ExponentialBackoff(cap=10, base=1), 8)
     max_jobs = 4
     job_timeout = 3600
     max_tries = 1  # deployments are not blindly retried; users redeploy explicitly
