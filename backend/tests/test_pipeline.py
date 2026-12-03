@@ -45,6 +45,12 @@ class FakeDocker:
         if sub == "rm":
             self.removed.append(args[-1])
             return CommandResult(0)
+        if sub == "stop":
+            self.container_running = False
+            return CommandResult(0)
+        if sub in ("start", "restart"):
+            self.container_running = True
+            return CommandResult(0)
         if sub == "run":
             return CommandResult(0, "deadbeef")
         if sub == "inspect":
@@ -200,3 +206,59 @@ def test_stop_and_start_lifecycle(user, jobs, docker):
     with SessionLocal() as db:
         assert db.get(Service, svc_id).status == "live"
     assert route.exists()
+
+
+def test_stop_not_confirmed_by_docker_is_not_recorded_as_stopped(user, jobs, docker, monkeypatch):
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+    real_run = docker.run
+
+    def stubborn(args, **kw):  # the daemon accepts "docker stop" but the container keeps running
+        if args[:2] == ["docker", "stop"]:
+            return CommandResult(0)
+        return real_run(args, **kw)
+    monkeypatch.setattr(docker, "run", stubborn)
+    assert pipeline.lifecycle("stop_service", svc_id) == "failed"
+    with SessionLocal() as db:
+        assert db.get(Service, svc_id).status == "live"
+    assert Path(get_settings().traefik_routes_dir, "api-server.yml").exists()  # still routed: still serving
+
+
+def test_start_that_crashes_reports_failure(user, jobs, docker):
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+    pipeline.lifecycle("stop_service", svc_id)
+    docker_start = docker.run
+
+    def crashing(args, **kw):
+        res = docker_start(args, **kw)
+        if args[:2] == ["docker", "start"]:
+            docker.container_running = False  # the app exits right after "docker start" returns 0
+        return res
+    docker.run = crashing
+    assert pipeline.lifecycle("start_service", svc_id) == "failed"
+    with SessionLocal() as db:
+        assert db.get(Service, svc_id).status == "failed"
+    assert not Path(get_settings().traefik_routes_dir, "api-server.yml").exists()
+
+
+def test_stale_deployment_is_failed_and_service_released(user, jobs, docker):
+    from datetime import timedelta
+
+    from app.models.base import utcnow
+    from sqlalchemy import update
+
+    svc_id, stale = _queued(user, jobs)
+    with SessionLocal() as db:
+        db.get(Deployment, stale).status = "building"
+        db.commit()
+        db.execute(update(Deployment).where(Deployment.id == stale).values(updated_at=utcnow() - timedelta(hours=3)))
+        db.commit()
+    fresh = _deploy_again(user, svc_id)
+    with SessionLocal() as db:
+        db.get(Deployment, fresh).status = "building"  # a build that is genuinely running right now
+        db.commit()
+    assert pipeline.fail_stale_deployments() == 1
+    with SessionLocal() as db:
+        assert db.get(Deployment, stale).status == "failed" and "worker stopped" in db.get(Deployment, stale).error_message
+        assert db.get(Deployment, fresh).status == "building"

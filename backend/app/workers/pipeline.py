@@ -35,6 +35,7 @@ from rover_engine.builders.dockerfile_gen import (STATIC_NGINX_CONF, BuildSpec, 
 from rover_engine.orchestration.docker_runtime import DockerEngine
 from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, Runner, SubprocessRunner
 from rover_engine.routing.traefik import dynamic_config
+from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime, pinned_package_manager
 from rover_engine.runtimes.resolve import resolve
 from rover_engine.security.profile import HardeningProfile, ResourceLimits
@@ -602,8 +603,14 @@ def _current_container(db, svc: Service) -> str | None:
     return dep.container_id if dep else None
 
 
+def runtime_manager() -> DockerRuntimeAdapter:
+    """The runtime plane (see rover_engine.runtime). Docker today; the contract is substrate neutral."""
+    return DockerRuntimeAdapter(engine())
+
+
 def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
     eng = engine()
+    rt = DockerRuntimeAdapter(eng)
     with SessionLocal() as db:
         svc = db.get(Service, service_id)
         if svc is None:
@@ -611,28 +618,47 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
         name = _current_container(db, svc)
         sink = LogSink(svc.id, svc.current_deployment_id, "deploy")
         ok = True
+        # Every status recorded below is what Docker reported after the action, never assumed.
         if kind == "stop_service" and name:
-            eng.stop_container(name)
-            write_route(svc.slug, [], None)
-            remove_tunnel(svc.slug, svc.id)
-            svc.status = "stopped"
-            sink.step("Service stopped")
+            try:
+                st = rt.stop_runtime(name)
+                write_route(svc.slug, [], None)
+                remove_tunnel(svc.slug, svc.id)
+                svc.status = "stopped"
+                sink.step(f"Service stopped (Docker reports {st.status.value})")
+            except RuntimeOperationError as exc:
+                ok = False
+                sink.step(f"Stop failed: {exc}", "error")
         elif kind == "start_service" and name:
-            ok = eng.start_container(name)
-            if ok:
+            try:
+                rt.start_runtime(name)
                 write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{_port(db, svc)}")
                 svc.status, svc.container_started_at = "live", utcnow()
                 db.commit()
                 ensure_tunnel(svc.slug, svc.id, sink)
-            sink.step("Service started" if ok else "Service failed to start", None if ok else "error")
+                sink.step("Service started (running, verified with Docker)")
+            except RuntimeOperationError as exc:
+                ok = False
+                if exc.state is not None and exc.state.status.value == "crashed":
+                    svc.status = "failed"
+                sink.step(f"Service failed to start: {exc}", "error")
         elif kind == "restart_service" and name:
-            ok = eng.restart_container(name)
-            if ok:
+            try:
+                rt.restart_runtime(name)
                 svc.container_started_at = utcnow()
-            sink.step("Service restarted" if ok else "Restart failed", None if ok else "error")
+                sink.step("Service restarted (running, verified with Docker)")
+            except RuntimeOperationError as exc:
+                ok = False
+                if exc.state is not None and exc.state.status.value == "crashed":
+                    svc.status = "failed"
+                    write_route(svc.slug, [], None)
+                sink.step(f"Restart failed: {exc}", "error")
         elif kind == "delete_service":
             if name:
-                eng.remove_container(name)
+                try:
+                    rt.delete_runtime(name)
+                except RuntimeOperationError as exc:
+                    sink.step(f"Container removal not confirmed: {exc}", "warn")
             write_route(svc.slug.split("-deleted-")[0], [], None)
             remove_tunnel(svc.slug.split("-deleted-")[0], svc.id)
             eng.remove_network(network_name(svc.slug.split("-deleted-")[0]), _attachments())
@@ -861,6 +887,27 @@ def _sweep_one(eng: DockerEngine, svc_id: str, org_id: str, dep_id: str) -> None
         elif svc.status == "failed" and running and healthy:
             svc.status = "live"
         db.commit()
+
+
+# Longest a deployment may legitimately sit in one in-progress state without a status change.
+STALE_GRACE_SECONDS = 15 * 60
+
+
+def fail_stale_deployments() -> int:
+    """Crash recovery. Jobs run at most once (max_tries=1), so a worker that died or restarted mid-job leaves
+    its deployment "building" forever. A deployment of this region that has not changed state for longer
+    than any job can run is orphaned: mark it failed (with the reason) so the service is usable again."""
+    s = get_settings()
+    cutoff = utcnow() - timedelta(seconds=s.build_timeout_seconds + s.health_check_timeout_seconds + STALE_GRACE_SECONDS)
+    with SessionLocal() as db:
+        rows = db.execute(select(Deployment.id, Deployment.service_id).where(
+            Deployment.status.in_((sm.PREPARING, sm.BUILDING, sm.DEPLOYING)),
+            Deployment.region == s.region, Deployment.updated_at < cutoff)).all()
+    for dep_id, svc_id in rows:
+        log.warning("deployment %s is stale (no progress since before %s); marking failed", dep_id, cutoff.isoformat())
+        _fail(dep_id, svc_id, sm.FAILED, "The build worker stopped while this deployment was in progress "
+              "(no progress for too long). Nothing is running from it; redeploy to try again.", None)
+    return len(rows)
 
 
 def reconcile_deleted() -> None:
