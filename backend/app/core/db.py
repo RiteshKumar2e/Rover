@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine, event
@@ -72,7 +74,10 @@ def make_engine(url: str, auth_token: str = "", autocommit: bool = False) -> Eng
 
 
 _s = get_settings()
-engine = make_engine(_s.database_url, _s.turso_auth_token)
+# The worker runs in autocommit mode (ROVER_DB_AUTOCOMMIT=1): its writes are small status/log updates, and
+# Turso aborts (or hands the write lock away from) an interactive transaction that goes quiet for a few
+# seconds, which happens when a build saturates the CPU between two statements. One statement = one request.
+engine = make_engine(_s.database_url, _s.turso_auth_token, autocommit=os.environ.get("ROVER_DB_AUTOCOMMIT") == "1")
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 # For high-volume, single-statement writes (build/deploy log lines). A batch of rows goes out as one
 # multi-row INSERT, which is atomic on its own, in one round trip.
