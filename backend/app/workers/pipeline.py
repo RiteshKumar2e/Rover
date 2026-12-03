@@ -164,10 +164,13 @@ def _cancel_check(dep_id: str):
 
     def check() -> bool:
         if time.monotonic() - last["t"] > 2:
-            with SessionLocal() as db:
-                dep = db.get(Deployment, dep_id)
-                last["v"] = bool(dep is None or dep.cancel_requested)
             last["t"] = time.monotonic()
+            try:
+                with SessionLocal() as db:
+                    dep = db.get(Deployment, dep_id)
+                    last["v"] = bool(dep is None or dep.cancel_requested)
+            except Exception as exc:  # noqa: BLE001 - a failed cancel poll must never fail the build itself
+                log.warning("cancel check for %s skipped: %s", dep_id, str(exc)[:160])
         return last["v"]
     return check
 

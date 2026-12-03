@@ -114,6 +114,10 @@ class Connection:
         try:
             self._conn.rollback()
         except _DRIVER_ERRORS as exc:
+            # Turso already ended the transaction (idle stream, dropped connection, autocommit): there is
+            # nothing to undo. Raising here would mask the real error and break session cleanup.
+            if "no transaction is active" in str(exc).lower():
+                return
             raise _translate(exc) from exc
 
     def close(self):

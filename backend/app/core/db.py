@@ -49,6 +49,12 @@ def make_engine(url: str, auth_token: str = "", autocommit: bool = False) -> Eng
         # Remote Turso: the server closes idle streams, so never reuse a pooled connection for long.
         kwargs["pool_recycle"] = 30
     eng = create_engine(sa_url, **kwargs)
+
+    @event.listens_for(eng, "handle_error")
+    def _dropped_stream(ctx):  # a closed Turso connection must leave the pool, not be handed out again
+        if is_disconnect_error(ctx.original_exception):
+            ctx.is_disconnect = True
+
     if is_sqlite_family(url):
         @event.listens_for(eng, "connect")
         def _fk_on(dbapi_conn, _):  # SQLite / libSQL enforce foreign keys per connection
@@ -74,10 +80,20 @@ autocommit_engine = make_engine(_s.database_url, _s.turso_auth_token, autocommit
 AutocommitSession = sessionmaker(bind=autocommit_engine, autoflush=False, expire_on_commit=False)
 
 
+_DISCONNECT_MARKERS = ("connection closed", "stream not found", "stream expired", "broken pipe",
+                       "connection reset", "error sending request", "http error")
+
+
+def is_disconnect_error(exc: BaseException | None) -> bool:
+    text = str(exc or "").lower()
+    return "hrana" in text and any(m in text for m in _DISCONNECT_MARKERS)
+
+
 def is_transient_db_error(exc: BaseException) -> bool:
-    """Turso aborted an interactive transaction (idle stream / busy). Safe to retry the whole unit of work."""
+    """Turso aborted the transaction or dropped the connection. Safe to retry the whole unit of work."""
     text = str(exc)
-    return "idle for too long" in text or "SQLITE_BUSY" in text or "stream not found" in text.lower()
+    return ("idle for too long" in text or "SQLITE_BUSY" in text or "no transaction is active" in text
+            or is_disconnect_error(exc))
 
 
 def with_db_retry(fn, attempts: int = 3):
