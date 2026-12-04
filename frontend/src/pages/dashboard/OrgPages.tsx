@@ -44,11 +44,11 @@ export function ServicesPage() {
     refetchInterval: poll(15_000) })
   return (
     <VStack gap={6}>
-      <PageHeader title="Services" description="Web services and static sites in this workspace."
+      <PageHeader title="Services" description="Web services in this workspace."
         actions={<Button label="New service" variant="primary" icon={<Icon icon={Plus} />} href="/dashboard/services/new" />} />
       <QueryState query={services}>
         {(rows) => rows.length === 0 ? (
-          <EmptyState title="No services yet" description="Deploy a web service or static site from a Git repository."
+          <EmptyState title="No services yet" description="Deploy a web service from a Git repository."
             actions={<Button label="New service" variant="primary" href="/dashboard/services/new" />} />
         ) : <ServicesTable services={rows} />}
       </QueryState>

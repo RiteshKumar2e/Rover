@@ -37,25 +37,26 @@ def test_node_dockerfile_caches_toolchain_and_downloads_per_org():
 
 
 def test_no_cache_key_no_shared_cache_and_pin_is_validated():
-    df = render_dockerfile(BuildSpec(runtime="static", build_command="npm ci && npm run build", publish_directory="dist"))
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="npm ci && npm run build", start_command="npm start"))
     assert "type=cache" not in df
     with pytest.raises(BuildSpecError):
         render_dockerfile(BuildSpec(runtime="node", package_manager="pnpm@10; curl evil"))
 
 
-def test_server_rendered_next_cannot_be_a_static_site(tmp_path):
+def test_next_always_runs_as_a_node_server(tmp_path):
     repo = _repo(tmp_path, {"package.json": NEXT_PKG, "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
                             "next.config.mjs": "export default { images: { unoptimized: true } }"})
-    d = detect_for_runtime(repo, "static")
-    assert d.supported is False and "Node (web service)" in d.notes[0]
+    d = detect_for_runtime(repo, "node")
+    assert d.supported and d.runtime == "node" and d.framework == "next" and "spa-server" not in d.start_command
     (tmp_path / "next.config.mjs").write_text("export default { output: 'export' }", encoding="utf-8")
-    d = detect_for_runtime(DirectoryRepo(str(tmp_path)), "static")
-    assert d.supported and d.publish_directory == "out"
+    d = detect_for_runtime(DirectoryRepo(str(tmp_path)), "node")
+    assert d.runtime == "node" and d.start_command == "node .rover/spa-server.mjs out"  # exported build, Node server
 
 
 def test_build_env_secret_readable_by_non_root_build_user():
     for runtime in ("node", "python"):
         df = render_dockerfile(BuildSpec(runtime=runtime, build_command="true", start_command="x"))
         assert "--mount=type=secret,id=rover_env,required=false,uid=10001,gid=10001,mode=0400" in df, runtime
-    static = render_dockerfile(BuildSpec(runtime="static", build_command="npm run build", publish_directory="dist"))
-    assert "id=rover_env,required=false " in static  # root build stage: default root-only mount is fine
+    for runtime in ("go", "rust"):  # root build stage: the default root-only mount is fine
+        df = render_dockerfile(BuildSpec(runtime=runtime, build_command="true", start_command="/app/x"))
+        assert "id=rover_env,required=false " in df, runtime

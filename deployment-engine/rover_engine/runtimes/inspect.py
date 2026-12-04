@@ -116,12 +116,12 @@ def _score(root: str, d: Detection, aggregator: bool) -> tuple[int, list[str]]:
         score -= 60
         reasons.append(f"{d.runtime} is not built natively")
     score += {"high": 30, "medium": 15, "low": 0}[d.confidence]
-    if d.start_command or d.runtime in ("docker", "static"):
+    if d.start_command or d.runtime == "docker":
         score += 20
     if d.framework:
         score += 10
         reasons.append(f"{d.framework} app")
-    if d.runtime == "static" and not d.build_command and not root:
+    if d.framework == "html" and not root:
         score -= 15  # a bare index.html in a subfolder is often docs or a demo
     if root.startswith(("apps/", "services/", "backend", "server", "api", "web", "frontend")):
         score += 10
@@ -155,7 +155,7 @@ def inspect(repo: RepoView) -> Inspection:
         d = detect(sub)
         if d is None:
             continue
-        if root and root_pm and d.runtime in ("node", "static") and sub.exists("package.json"):
+        if root and root_pm and d.runtime == "node" and sub.exists("package.json"):
             d = detect_node(sub, pm_hint=root_pm) or d
         aggregator = not root and tool is not None and d.runtime == "node" and not d.start_command
         score, reasons = _score(root, d, aggregator)

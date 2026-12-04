@@ -63,7 +63,8 @@ def test_inspect_suggests_roots_with_evidence_and_caches(user, github):
     assert data["monorepo"] and data["workspace_tool"] == "pnpm" and data["commit_sha"] == SHA
     assert data["recommended_root"] in {"apps/web", "apps/api"} and {"services/worker", ""} <= set(roots)
     web = next(c for c in data["candidates"] if c["root"] == "apps/web")["detection"]
-    assert web["runtime"] == "static" and web["publish_directory"] == "dist" and web["package_manager"] == "pnpm"
+    assert web["runtime"] == "node" and web["publish_directory"] == "dist" and web["package_manager"] == "pnpm"
+    assert web["start_command"] == "node .rover/spa-server.mjs dist"  # served by Rover's Node.js server
     assert web["evidence"] and web["confidence"] in {"high", "medium", "low"}
     assert data["cached"] is False
     again = _inspect(user, github, root="services/worker").json()
@@ -78,8 +79,9 @@ def test_inspect_invalid_root_and_runtime_override(user, github):
     assert missing["detection"] is None and "does not exist" in missing["error"]
     wrong = _inspect(user, github, root="apps/api", runtime="go").json()["selected"]
     assert wrong["detection"] is None and "No go project files" in wrong["error"]
-    forced = _inspect(user, github, root="apps/web", runtime="static").json()["selected"]
+    forced = _inspect(user, github, root="apps/web", runtime="node").json()["selected"]
     assert forced["detection"]["publish_directory"] == "dist"
+    assert _inspect(user, github, root="apps/web", runtime="static").status_code == 422  # no static hosting
     assert _inspect(user, github, root="../etc").status_code == 422
     assert _inspect(user, github, runtime="cobol").status_code == 422
 

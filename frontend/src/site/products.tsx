@@ -94,33 +94,33 @@ export const PRODUCTS: Product[] = [
     ),
   },
   {
-    slug: 'static-sites', ...pick('static-sites'),
+    slug: 'frontend-apps', ...pick('frontend-apps'),
     body: () => (
       <>
-        <PageHero eyebrow="Static sites" availability="available" title="Build once, serve fast"
-          lead="Rover runs your build command, keeps only the publish directory, and serves it from a small, unprivileged web server with client-side routing handled for you."
-          actions={<><Button label="Deploy a static site" variant="primary" href="/register" /><Button label="Static site guide" variant="ghost" href="/docs/static-sites" /></>} />
+        <PageHero eyebrow="Front-end apps" availability="available" title="Your frontend, running as a real service"
+          lead="Every service on Rover is a managed server process. React and Vite builds are served by Rover's Node.js production server with client-side routing, caching and compression; Next.js runs with next start."
+          actions={<><Button label="Deploy a front-end app" variant="primary" href="/register" /><Button label="Front-end guide" variant="ghost" href="/docs/frontend-apps" /></>} />
         <Band tone="muted">
           <SectionHeading eyebrow="Pipeline" title="What happens on every push" />
-          <FlowDiagram label="Static site pipeline" nodes={[
+          <FlowDiagram label="Front-end app pipeline" nodes={[
             { icon: GitBranch, title: 'Checkout', detail: 'Shallow clone of your branch' },
             { icon: Hammer, title: 'Build', detail: 'npm ci && npm run build in Node 22' },
-            { icon: Box, title: 'Package', detail: 'Only the publish directory is kept' },
-            { icon: Server, title: 'Serve', detail: 'Files first, then index.html for routes' },
+            { icon: Box, title: 'Package', detail: 'Node.js image with your build output' },
+            { icon: Server, title: 'Run', detail: 'Node.js server on $PORT, health-checked' },
             { icon: Globe, title: 'Live', detail: 'Your URL, HTTPS when enabled' },
           ]} />
         </Band>
         <Band>
-          <SectionHeading title="Frameworks and their publish directory" text="Detected automatically when your package.json has no start script." />
-          <SpecTable label="Frameworks" columns={['Framework', 'Build command', 'Publish directory']} rows={[
-            ['Vite (React, Vue, Svelte)', 'npm run build', 'dist'],
-            ['Create React App', 'npm run build', 'build'],
-            ['Angular', 'npm run build', 'dist/<project>/browser'],
-            ['Astro (static output)', 'npm run build', 'dist'],
-            ['Next.js static export', 'next build (output: "export")', 'out'],
-            ['Plain HTML', 'none', '.'],
+          <SectionHeading title="Frameworks and their start command" text="Detected automatically; all of them run as Node.js web services." />
+          <SpecTable label="Frameworks" columns={['Framework', 'Build command', 'Start command']} rows={[
+            ['Vite (React, Vue, Svelte)', 'npm run build', 'node .rover/spa-server.mjs dist'],
+            ['Create React App', 'npm run build', 'node .rover/spa-server.mjs build'],
+            ['Angular', 'npm run build', 'node .rover/spa-server.mjs dist/<project>/browser'],
+            ['Astro', 'npm run build', 'node .rover/spa-server.mjs dist'],
+            ['Next.js', 'npm run build', 'npm start (next start)'],
+            ['Plain HTML', 'none', 'node .rover/spa-server.mjs .'],
           ]} />
-          <Text type="supporting">Angular and Next.js need the publish directory set by hand. Server-rendered Next.js runs as a web service instead.</Text>
+          <Text type="supporting">Rover adds the server file at build time; an app with its own start script runs that instead. Check the Angular output folder in the start command.</Text>
         </Band>
         <CTABand title="Ship your frontend" secondary={{ label: 'Templates', href: '/templates' }} />
       </>

@@ -137,7 +137,7 @@ export function ProjectDetailPage() {
                 </>
               } />
             {p.services.length === 0 ? (
-              <EmptyState title="No services in this project" description="Add a web service or static site from a Git repository."
+              <EmptyState title="No services in this project" description="Add a web service from a Git repository."
                 actions={active ? <Button label="Add service" variant="primary" href={`/dashboard/services/new?project=${p.id}`} /> : undefined} />
             ) : <ServicesTable services={p.services} />}
             <ProjectDangerZone project={p} services={p.services} onDeleted={() => navigate('/dashboard/projects')} />

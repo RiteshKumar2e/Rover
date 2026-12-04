@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 DEFAULT_NODE = "22"
 DEFAULT_PYTHON = "3.12"
@@ -17,7 +18,6 @@ DEFAULT_GO = "1.23"
 DEFAULT_RUST = "1"
 DEFAULT_JAVA = "21"
 SLIM_RUNTIME_IMAGE = "debian:bookworm-slim"
-STATIC_SERVER_IMAGE = "nginxinc/nginx-unprivileged:1.27-alpine"
 RUNTIME_UID = 10001
 
 
@@ -142,25 +142,6 @@ def render_dockerfile(spec: BuildSpec) -> str:
         lines += [f"ENV PORT={spec.port}", f"EXPOSE {spec.port}", f"CMD {_sh(start)}"]
         return "\n".join(lines) + "\n"
 
-    if spec.runtime == "static":
-        publish = _safe_relpath(spec.publish_directory)
-        lines = ["# syntax=docker/dockerfile:1.7"]
-        if spec.build_command:
-            node = _major(spec.language_version, DEFAULT_NODE, r"\d+")
-            lines += [
-                f"FROM node:{node}-bookworm-slim AS build",
-                "WORKDIR /app",
-                *_node_toolchain(spec),
-                "COPY . .",
-                _with_build_env(spec.build_command, _node_caches(spec, "/root")),
-                f"FROM {STATIC_SERVER_IMAGE}",
-                f"COPY --from=build /app/{publish}/ /usr/share/nginx/html/",
-            ]
-        else:
-            lines += [f"FROM {STATIC_SERVER_IMAGE}", f"COPY {publish}/ /usr/share/nginx/html/"]
-        lines += ["COPY .rover/nginx.conf /etc/nginx/conf.d/default.conf", "EXPOSE 8080"]
-        return "\n".join(lines) + "\n"
-
     if spec.runtime in ("go", "rust", "java"):
         return _compiled(spec)
 
@@ -206,18 +187,15 @@ def _compiled(spec: BuildSpec) -> str:
     return "\n".join(lines) + "\n"
 
 
-# SPA-friendly static routing: real files first, then index.html. No directory listing.
-STATIC_NGINX_CONF = """server {
-    listen 8080;
-    server_name _;
-    root /usr/share/nginx/html;
-    autoindex off;
-    server_tokens off;
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-"""
+# Production server for front-end builds (React/Vite and other single-page apps). The pipeline writes it
+# into the build context; the app then runs as a Node.js web service: node .rover/spa-server.mjs <dir>.
+SPA_SERVER_PATH = ".rover/spa-server.mjs"
+SPA_SERVER_SOURCE = (Path(__file__).with_name("spa_server.mjs")).read_text(encoding="utf-8")
+
+
+def spa_start_command(publish_directory: str) -> str:
+    """Start command that serves a front-end build directory with Rover's Node.js server."""
+    return f"node {SPA_SERVER_PATH} {_safe_relpath(publish_directory or 'dist')}"
 
 
 def env_file_for_build(env: dict[str, str]) -> str:

@@ -5,6 +5,12 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { slug: 'v0-4-0', version: 'v0.4.0', date: '2026-12-04', title: 'Server-only deployments',
+    tags: ['Changed'],
+    summary: 'Static site hosting is gone: every service is a managed server process. Front-end builds run on Rover’s Node.js server, Next.js on next start.',
+    sections: [
+      { title: 'Changed', items: ['React, Vite, Vue, Angular, Astro and plain HTML run as Node.js web services with SPA routing, caching headers and gzip', 'Next.js always runs with next start; output: “export” is no longer required', 'Existing static sites became web services with their settings, domains, variables and history kept; redeploy them to run on the new runtime'] },
+    ] },
   { slug: 'v0-3-0', version: 'v0.3.0', date: '2026-11-30', title: 'Website, documentation and account security',
     tags: ['New', 'Improved'],
     summary: 'A full public website and documentation, password visibility controls, change password, and a contact form.',

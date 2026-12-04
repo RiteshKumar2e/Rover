@@ -5,7 +5,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 // The API is proxied in development so session cookies stay same-origin.
 const api = process.env.ROVER_API_PROXY ?? 'http://127.0.0.1:8000'
 
-const PUBLIC_ROUTES = ['/', '/pricing', '/platform', '/platform/web-services', '/platform/static-sites',
+const PUBLIC_ROUTES = ['/', '/pricing', '/platform', '/platform/web-services', '/platform/frontend-apps',
   '/platform/deployments', '/platform/observability', '/platform/domains', '/platform/private-networking',
   '/platform/background-workers', '/platform/cron-jobs', '/platform/databases', '/solutions', '/solutions/startups',
   '/solutions/developers', '/solutions/teams', '/solutions/production', '/docs', '/quickstarts', '/templates',

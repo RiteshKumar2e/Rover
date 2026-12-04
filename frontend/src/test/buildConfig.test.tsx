@@ -16,7 +16,7 @@ const INSPECTION: Inspection = {
   commit_sha: 'a'.repeat(40), cached: false, truncated: false, empty: false, monorepo: true, workspace_tool: 'pnpm',
   notes: [], recommended_root: 'apps/web',
   candidates: [
-    { root: 'apps/web', detection: det({ runtime: 'static', framework: 'vite' }), score: 70, reasons: [] },
+    { root: 'apps/web', detection: det({ framework: 'vite', start_command: 'node .rover/spa-server.mjs dist', publish_directory: 'dist' }), score: 70, reasons: [] },
     { root: '', detection: det({ start_command: '' }), score: -5, reasons: [] },
     { root: 'legacy', detection: det({ runtime: 'ruby', supported: false }), score: -30, reasons: [] },
   ],
@@ -25,7 +25,8 @@ const INSPECTION: Inspection = {
 describe('build configuration helpers', () => {
   it('lists only runtimes Rover can build, with Go, Rust and Java', () => {
     const values = RUNTIMES.map((r) => r.value)
-    expect(values).toEqual(expect.arrayContaining(['go', 'rust', 'java', 'docker', 'static']))
+    expect(values).toEqual(expect.arrayContaining(['go', 'rust', 'java', 'docker']))
+    expect(values).not.toContain('static')
     expect(values).not.toContain('ruby')
     expect(runtimeLabel('java')).toBe('Java')
     expect(runtimeLabel('php')).toBe('Php')

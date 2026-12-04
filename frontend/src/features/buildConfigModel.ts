@@ -25,7 +25,6 @@ export const RUNTIMES: { value: Runtime; label: string; description: string }[] 
   { value: 'rust', label: 'Rust', description: 'Cargo.toml' },
   { value: 'java', label: 'Java', description: 'Maven (pom.xml) or Gradle' },
   { value: 'docker', label: 'Docker', description: 'Your Dockerfile' },
-  { value: 'static', label: 'Static site', description: 'Build output served by Rover' },
 ]
 
 export const runtimeLabel = (r: string) => RUNTIMES.find((x) => x.value === r)?.label ?? r.charAt(0).toUpperCase() + r.slice(1)

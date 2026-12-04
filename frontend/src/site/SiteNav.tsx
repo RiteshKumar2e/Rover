@@ -19,7 +19,7 @@ const MENUS: MenuDef[] = [
   {
     key: 'platform', label: 'Platform',
     columns: [
-      { title: 'Run', items: byHref(['/platform/web-services', '/platform/static-sites', '/platform/background-workers', '/platform/cron-jobs', '/platform/databases']) },
+      { title: 'Run', items: byHref(['/platform/web-services', '/platform/frontend-apps', '/platform/background-workers', '/platform/cron-jobs', '/platform/databases']) },
       { title: 'Ship & operate', items: byHref(['/platform/deployments', '/platform/observability', '/platform/domains', '/platform/private-networking']) },
     ],
     feature: { title: 'How Rover works', text: 'Control plane, build plane and runtime plane, and why they never share a machine.', href: '/platform', cta: 'Platform overview' },

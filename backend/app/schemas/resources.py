@@ -72,7 +72,7 @@ class SourceIn(BaseModel):
     branch: str = Field(default="main", min_length=1, max_length=255)
 
 
-Runtime = Literal["auto", "node", "python", "go", "rust", "java", "docker", "static"]
+Runtime = Literal["auto", "node", "python", "go", "rust", "java", "docker"]
 # Config fields that detection can suggest; the user overriding one pins it.
 OverridableField = Literal["runtime", "root_directory", "build_command", "start_command", "publish_directory", "port"]
 
@@ -113,7 +113,7 @@ class ServiceConfigIn(BaseModel):
 class ServiceCreate(ServiceConfigIn):
     project_id: str
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["web_service", "static_site"] = "web_service"
+    kind: Literal["web_service"] = "web_service"  # every service runs as a server; no static sites
     region: str = Field(default="local", min_length=1, max_length=32)
     instance_type: str = Field(default="free", max_length=32)
     auto_deploy: bool = True

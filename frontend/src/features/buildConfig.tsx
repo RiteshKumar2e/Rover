@@ -13,11 +13,9 @@ export function DetectionSummary({ detection, error }: { detection: Detection | 
   if (!detection) return null
   const what = `${runtimeLabel(detection.runtime)}${detection.framework ? ` · ${detection.framework}` : ''}${detection.package_manager ? ` · ${detection.package_manager}` : ''}`
   if (!detection.supported) {
-    // The detector's own note says why and what to do (e.g. a server-rendered Next.js app chosen as a
-    // static site needs a Web service, not a Dockerfile); the Dockerfile advice is only the fallback.
-    const isStaticMismatch = detection.runtime === 'static'
+    // The detector's own note says why and what to do; the Dockerfile advice is only the fallback.
     return <Banner status="error"
-      title={isStaticMismatch ? `${what} cannot be published as a static site` : `${what} detected, but Rover cannot build it natively yet`}
+      title={`${what} detected, but Rover cannot build it natively yet`}
       description={detection.notes.length ? detection.notes.join(' ') : 'Add a Dockerfile to the repository and choose the Docker runtime.'} />
   }
   return (

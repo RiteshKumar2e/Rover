@@ -94,7 +94,7 @@ A separate Python package used by the worker:
 | `security/profile.py` | The hardening applied to every container (see section 7) |
 | `routing/traefik.py` | Writes the Traefik route file for each live service |
 
-**Supported runtimes:** Node.js (npm, pnpm, yarn, bun), Python (pip, uv, poetry, pipenv; FastAPI, Flask and Django detected), Go, Rust, Java (Maven, Gradle), any app with its own `Dockerfile`, and static sites (served by nginx).
+**Supported runtimes:** Node.js (npm, pnpm, yarn, bun), Python (pip, uv, poetry, pipenv; FastAPI, Flask and Django detected), Go, Rust, Java (Maven, Gradle), and any app with its own `Dockerfile`. There is no static hosting: front-end builds (React, Vite, plain HTML) run as Node.js web services on Rover's SPA server, and Next.js runs with `next start`.
 
 ### Infrastructure
 

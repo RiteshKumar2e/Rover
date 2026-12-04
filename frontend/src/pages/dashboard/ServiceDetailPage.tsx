@@ -171,7 +171,7 @@ function OverviewTab({ svc, deploys, onLogs, onTab }: {
 }
 
 const TRIGGER: Record<string, string> = { manual: 'Manual deploy', git_push: 'Git push', redeploy: 'Redeploy', rollback: 'Rollback' }
-const KIND: Record<Service['kind'], string> = { web_service: 'Web service', static_site: 'Static site' }
+const KIND: Record<Service['kind'], string> = { web_service: 'Web service' }
 
 function RegionName({ id, short = false }: { id: string; short?: boolean }) {
   const regions = useRegions()
@@ -247,7 +247,7 @@ function BuildConfigCard({ svc }: { svc: Service }) {
       suggested: suggestedValue(det, field),
       overridden: cfg.overridden_fields.includes(field),
     }))
-    .filter((r) => r.field !== 'publish_directory' || cfg.runtime === 'static' || r.suggested)
+    .filter((r) => r.field !== 'publish_directory' || r.suggested)
   const differing = rows.filter((r) => r.current !== r.suggested)
   return (
     <Card>
@@ -360,8 +360,7 @@ function SettingsTab({ svc }: { svc: Service }) {
           {text('branch', 'Branch')}
           {text('root_directory', 'Root directory', 'Leave empty for the repository root')}
           {text('build_command', 'Build command', 'Changing a command makes it your override; suggestions never replace it')}
-          {svc.config?.runtime !== 'static' ? text('start_command', 'Start command') : null}
-          {svc.config?.runtime === 'static' || svc.kind === 'static_site' ? text('publish_directory', 'Publish directory') : null}
+          {text('start_command', 'Start command')}
           {text('port', 'Port', 'Your app must listen on this port (also provided as $PORT)')}
           {text('health_check_path', 'Health check path')}
           {svc.repository?.provider === 'github_app' ? (

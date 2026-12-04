@@ -269,7 +269,7 @@ def inspect_repository(installation_pk: str, repo: str = REPO_PARAM,
                        branch: str = Query(min_length=1, max_length=255),
                        commit_sha: str | None = Query(default=None, pattern=r"^[0-9a-f]{40}$"),
                        root: str | None = Query(default=None, max_length=255),
-                       runtime: str | None = Query(default=None, pattern=r"^(auto|node|python|go|rust|java|docker|static)$"),
+                       runtime: str | None = Query(default=None, pattern=r"^(auto|node|python|go|rust|java|docker)$"),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Suggest root directory, runtime and commands for a repository commit (reads files, runs nothing)."""
     from app.services import inspection

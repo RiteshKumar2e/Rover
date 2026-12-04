@@ -8,7 +8,7 @@ const TEST_PASSWORD = process.env.ROVER_TEST_PASSWORD || `Rv-${globalThis.crypto
 
 const BASE = process.argv[2] ?? 'http://localhost:4173'
 const VIEWPORTS = [[320, 640], [375, 812], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]]
-const PUBLIC = ['/', '/platform', '/platform/web-services', '/platform/static-sites', '/platform/deployments',
+const PUBLIC = ['/', '/platform', '/platform/web-services', '/platform/frontend-apps', '/platform/deployments',
   '/platform/observability', '/platform/domains', '/platform/private-networking', '/platform/background-workers',
   '/platform/cron-jobs', '/platform/databases', '/solutions', '/solutions/startups', '/solutions/developers',
   '/solutions/teams', '/solutions/production', '/pricing', '/docs', '/docs/getting-started', '/docs/troubleshooting',

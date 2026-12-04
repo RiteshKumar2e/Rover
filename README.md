@@ -60,7 +60,14 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 | **Rust** | Cargo |
 | **Java** | Maven, Gradle |
 | **Docker** | Your own `Dockerfile` |
-| **Static sites** | Built, then served by nginx |
+
+Every service is a managed server process; Rover has no static hosting.
+
+- **React, Vite, Vue, Angular, Astro, plain HTML:** a Node.js web service. Rover adds its production server
+  (`node .rover/spa-server.mjs dist`), which serves the build output on `$PORT` with SPA fallback, MIME types,
+  long-lived caching for hashed assets, `no-cache` HTML, gzip and graceful shutdown. Your repository gains no dependency.
+- **Next.js:** always `next start` (or your `npm start`); `output: 'export'` is not required.
+- **FastAPI / Flask / Django** run on Python, **Express / Fastify / NestJS** on Node.js.
 
 Ruby, PHP and other runtimes are detected but require a `Dockerfile`.
 
@@ -411,9 +418,7 @@ docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml
 ## 9. Deploying a repository
 
 1. Sign in and go to **Services → New service**.
-2. Choose a service type:
-   - **Web service**: a server listening on `$PORT`
-   - **Static site**: build output served by Rover
+2. Every service is a web service: a server listening on `$PORT` (front-end builds included, see above).
 3. Select a GitHub repository and branch, or paste a public Git URL.
 4. Rover inspects the repository and proposes the root folder, runtime, package manager, and build and
    start commands, **with the evidence for each suggestion**. Override anything; your changes are kept.

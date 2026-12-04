@@ -10,10 +10,7 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
-import { Grid } from '@astryxdesign/core/Grid'
-import { SelectableCard } from '@astryxdesign/core/SelectableCard'
 // Radio semantics for mutually exclusive cards (what Astryx's own card group provides).
-import { SelectableCardInputContext } from '@astryxdesign/core/internal/selectable-card'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
@@ -246,8 +243,6 @@ export function NewServicePage() {
     build_command: '', start_command: '', publish_directory: '', dockerfile_path: 'Dockerfile', port: '10000',
     health_check_path: '/', instance_type: 'free' })
   const [env, setEnv] = useState<EnvRow[]>([{ key: '', value: '', is_secret: true }])
-  const [serviceType, setServiceType] = useState<'web_service' | 'static_site'>(
-    params.get('type') === 'static_site' ? 'static_site' : 'web_service')
   const [created, setCreated] = useState<{ service: Service; deployment: Deployment } | null>(null)
   // Fields the user edited by hand. Suggestions never overwrite these; the user can take a suggestion explicitly.
   const [touched, setTouched] = useState<OverridableField[]>([])
@@ -272,23 +267,20 @@ export function NewServicePage() {
   const repoParams = { installationId: isGitHub ? source.installationId : '', repo: source.repo, branch: source.branch, commit: source.commit }
   const base = useInspection({ ...repoParams, root: '', runtime: null })
   const root = touched.includes('root_directory') ? raw.root_directory : (base.data?.recommended_root ?? raw.root_directory)
-  const isStatic = serviceType === 'static_site'
-  const inspection = useInspection({ ...repoParams, root,
-    runtime: isStatic ? 'static' : touched.includes('runtime') ? raw.runtime : null })
+  const inspection = useInspection({ ...repoParams, root, runtime: touched.includes('runtime') ? raw.runtime : null })
   const insp = inspection.data
   const detection = insp?.selected?.detection ?? null
   const config = useMemo<Config>(() => {
     const c = { ...raw, root_directory: root }
-    if (isStatic) c.runtime = 'static'
     if (!detection?.supported) return c
-    if (!isStatic && !touched.includes('runtime')) c.runtime = detection.runtime as Runtime
+    if (!touched.includes('runtime')) c.runtime = detection.runtime as Runtime
     if (detection.runtime !== c.runtime) return c
     for (const f of ['build_command', 'start_command', 'publish_directory'] as const) {
       if (!touched.includes(f)) c[f] = detection[f] ?? ''
     }
-    if (!touched.includes('port') && (detection.runtime === 'docker' || detection.runtime === 'static')) c.port = String(detection.port)
+    if (!touched.includes('port') && detection.runtime === 'docker') c.port = String(detection.port)
     return c
-  }, [raw, root, detection, touched, isStatic])
+  }, [raw, root, detection, touched])
 
   const regions = useRegions()
   const region = config.region || regions.data?.default_region || ''
@@ -304,16 +296,14 @@ export function NewServicePage() {
   // Taking a suggestion = the field is no longer the user's; the derived config shows the suggestion.
   const applySuggestion = (field: OverridableField) => setTouched((t) => t.filter((x) => x !== field))
 
-  // A static site of a project that needs a server (e.g. Next.js without output: 'export') used to be
-  // created anyway and then failed at "Preparing"; block it here like an unsupported auto runtime.
-  const blockedReason = detection && !detection.supported && (config.runtime === 'auto' || isStatic)
-    ? (isStatic ? 'This project cannot be a static site' : `${runtimeLabel(detection.runtime)} needs a Dockerfile`) : null
+  const blockedReason = detection && !detection.supported && config.runtime === 'auto'
+    ? `${runtimeLabel(detection.runtime)} needs a Dockerfile` : null
   const effectiveProject = projectId || (projects.data?.length === 1 ? projects.data[0].id : '')
 
   const create = useMutation({
     mutationFn: () => post<Service & { deployment: Deployment }>('/api/services', {
       project_id: effectiveProject, name: config.name.trim(), runtime: config.runtime, region,
-      kind: serviceType, instance_type: config.instance_type,
+      kind: 'web_service', instance_type: config.instance_type,
       root_directory: config.root_directory, build_command: config.build_command, start_command: config.start_command,
       publish_directory: config.publish_directory, dockerfile_path: config.dockerfile_path || 'Dockerfile',
       port: Number(config.port), health_check_path: config.health_check_path,
@@ -358,27 +348,8 @@ export function NewServicePage() {
         <Card>
           <VStack gap={5}>
             <VStack gap={3}>
-              <Heading level={2}>Service type</Heading>
-              <Grid columns={{ minWidth: 240, max: 2 }} gap={3} role="radiogroup" aria-label="Service type">
-                <SelectableCardInputContext value={{ type: 'radio', name: 'service-type', value: 'web_service' }}>
-                <SelectableCard label="Web service" isSelected={serviceType === 'web_service'}
-                  onChange={() => setServiceType('web_service')}>
-                  <VStack gap={1}>
-                    <Text weight="semibold">Web service</Text>
-                    <Text type="supporting">A server that listens on $PORT: APIs, server-rendered apps. Node.js, Python, Go, Rust, Java or Docker.</Text>
-                  </VStack>
-                </SelectableCard>
-                </SelectableCardInputContext>
-                <SelectableCardInputContext value={{ type: 'radio', name: 'service-type', value: 'static_site' }}>
-                <SelectableCard label="Static site" isSelected={serviceType === 'static_site'}
-                  onChange={() => setServiceType('static_site')}>
-                  <VStack gap={1}>
-                    <Text weight="semibold">Static site</Text>
-                    <Text type="supporting">Build output (HTML, CSS, JS) served by Rover with SPA routing. Vite, React, Angular, Astro…</Text>
-                  </VStack>
-                </SelectableCard>
-                </SelectableCardInputContext>
-              </Grid>
+              <Heading level={2}>Web service</Heading>
+              <Text type="supporting">Every service runs as a server process that listens on $PORT: APIs, server-rendered apps and front-end builds. React and Vite apps are served by Rover's Node.js server with client-side routing; Next.js runs with next start.</Text>
               <Text type="supporting">Background workers, cron jobs and private services are not available yet.</Text>
             </VStack>
             <Heading level={2}>Source</Heading>
@@ -429,18 +400,8 @@ export function NewServicePage() {
                 status={errors.root_directory ? { type: 'error', message: errors.root_directory } : undefined} />
             )}
             <DetectionSummary detection={detection} error={insp?.selected?.error} />
-            {isStatic && detection && !detection.supported ? (
-              <Banner status="info" title="Deploy it as a Web service instead"
-                description="Rover runs the app's own server (for Next.js: npm start) and suggests the commands."
-                endContent={<Button label="Switch to Web service" size="sm" onClick={() => setServiceType('web_service')} />} />
-            ) : null}
-            {!isStatic && detection?.runtime === 'static' && !touched.includes('runtime') ? (
-              <Banner status="info" title="This folder looks like a static site"
-                description="It has a front-end build and no server. Static sites are served by Rover without a running process."
-                endContent={<Button label="Switch to Static site" size="sm" onClick={() => setServiceType('static_site')} />} />
-            ) : null}
-            {isStatic ? null : <Selector label="Runtime" value={config.runtime} width="100%" options={RUNTIMES.filter((r) => r.value !== 'static')}
-              onChange={(v) => edit('runtime', { runtime: (v ?? 'auto') as Runtime, port: v === 'static' ? '8080' : config.port })} />}
+            <Selector label="Runtime" value={config.runtime} width="100%" options={RUNTIMES}
+              onChange={(v) => edit('runtime', { runtime: (v ?? 'auto') as Runtime })} />
             <FieldHint value={config.runtime} suggestion={suggestion('runtime')} isOverride={touched.includes('runtime')}
               onUseSuggestion={() => applySuggestion('runtime')} />
             {config.runtime !== 'docker' ? (
@@ -454,7 +415,7 @@ export function NewServicePage() {
               <FieldHint value={config.build_command} suggestion={suggestion('build_command')} isOverride={touched.includes('build_command')}
                 onUseSuggestion={() => applySuggestion('build_command')} />
             ) : null}
-            {config.runtime !== 'static' && config.runtime !== 'docker' ? (
+            {config.runtime !== 'docker' ? (
               <>
                 <TextInput label="Start command" isOptional={!COMPILED.includes(config.runtime)} value={config.start_command} width="100%"
                   placeholder={config.runtime === 'auto' ? 'Detected during build' : 'e.g. npm start'}
@@ -463,19 +424,9 @@ export function NewServicePage() {
                   onUseSuggestion={() => applySuggestion('start_command')} />
               </>
             ) : null}
-            {config.runtime === 'static' ? (
-              <>
-                <TextInput label="Publish directory" isOptional value={config.publish_directory} width="100%" placeholder="e.g. dist"
-                  onChange={(v) => edit('publish_directory', { publish_directory: v })} status={errors.publish_directory ? { type: 'error', message: errors.publish_directory } : undefined} />
-                <FieldHint value={config.publish_directory} suggestion={suggestion('publish_directory')} isOverride={touched.includes('publish_directory')}
-                  onUseSuggestion={() => applySuggestion('publish_directory')} />
-              </>
-            ) : null}
             <HStack gap={3} wrap="wrap">
-              <TextInput label="Port" value={config.port} width={160} inputMode="numeric" isReadOnly={config.runtime === 'static'}
-                description={config.runtime === 'static'
-                  ? 'Fixed: Rover serves your build output on 8080. Dev-server ports like Vite 5173 are not used.'
-                  : 'Rover sets $PORT to this; your server must listen on it (not a dev-server port).'}
+              <TextInput label="Port" value={config.port} width={160} inputMode="numeric"
+                description="Rover sets $PORT to this; your server must listen on it (not a dev-server port like Vite's 5173)."
                 onChange={(v) => edit('port', { port: v })} status={errors.port ? { type: 'error', message: errors.port } : undefined} />
               <TextInput label="Health check path" value={config.health_check_path} width={240}
                 onChange={(v) => set({ health_check_path: v })}
@@ -514,7 +465,7 @@ export function NewServicePage() {
               <MetadataListItem label="Region"><Text>{regionInfo ? regionLabel(regionInfo) : region}</Text></MetadataListItem>
               <MetadataListItem label="Root directory"><Text>{config.root_directory || 'Repository root'}</Text></MetadataListItem>
               <MetadataListItem label="Build command"><Text>{config.build_command || 'Detected during build'}</Text></MetadataListItem>
-              {config.runtime !== 'static' ? <MetadataListItem label="Start command"><Text>{config.start_command || 'Detected during build'}</Text></MetadataListItem> : null}
+              <MetadataListItem label="Start command"><Text>{config.start_command || 'Detected during build'}</Text></MetadataListItem>
               <MetadataListItem label="Your overrides">
                 <Text>{overridden.length ? overridden.map((f) => f.replace('_', ' ')).join(', ') : 'None (using Rover suggestions)'}</Text>
               </MetadataListItem>

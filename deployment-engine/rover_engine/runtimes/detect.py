@@ -14,9 +14,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
+from rover_engine.builders.dockerfile_gen import spa_start_command
+
 DEFAULT_PORT = 10000
 # Runtimes Rover can build and run itself (others deploy through a Dockerfile).
-SUPPORTED_RUNTIMES = ("node", "python", "go", "rust", "java", "docker", "static")
+SUPPORTED_RUNTIMES = ("node", "python", "go", "rust", "java", "docker")
 
 
 class RepoView(Protocol):
@@ -120,8 +122,10 @@ def detect_docker(repo: RepoView) -> Detection | None:
 
 
 # ---- Node.js ---------------------------------------------------------------------------------
-STATIC_FRAMEWORKS = {"vite": "dist", "react-scripts": "build", "@angular/cli": "dist", "astro": "dist",
-                     "@vue/cli-service": "dist", "@sveltejs/kit": "build", "parcel": "dist"}
+# Front-end build tools and the folder their production build writes. These apps run as Node.js web
+# services (Rover's spa_server.mjs serves the folder); Rover has no static-site hosting.
+SPA_FRAMEWORKS = {"vite": "dist", "react-scripts": "build", "@angular/cli": "dist", "astro": "dist",
+                  "@vue/cli-service": "dist", "@sveltejs/kit": "build", "parcel": "dist"}
 NODE_SERVER_FRAMEWORKS = ("next", "@nestjs/core", "fastify", "express", "koa", "hono", "@remix-run/serve", "nuxt")
 
 
@@ -182,13 +186,15 @@ def detect_node(repo: RepoView, pm_hint: str | None = None) -> Detection | None:
     install = _node_install(pm, repo, pkg)
     build = f"{install} && {_node_run(pm, 'build')}" if "build" in scripts else install
     server = next((f for f in NODE_SERVER_FRAMEWORKS if f in deps), None)
-    static = next((f for f in STATIC_FRAMEWORKS if f in deps), None)
+    spa = next((f for f in SPA_FRAMEWORKS if f in deps), None)
     evidence += _present(repo, "vite.config.ts", "vite.config.js", "vite.config.mjs", "angular.json", "astro.config.mjs",
                          "next.config.js", "next.config.mjs", "next.config.ts", "nest-cli.json")
 
-    if static and not server and "start" not in scripts:
-        publish = STATIC_FRAMEWORKS[static]
-        if static == "@angular/cli":
+    if spa and not server and "start" not in scripts:
+        # A front-end build (React/Vite, Vue, Angular, ...) runs as a Node.js web service: Rover's own
+        # production server (spa_server.mjs) serves the build output on $PORT with SPA fallback routing.
+        publish = SPA_FRAMEWORKS[spa]
+        if spa == "@angular/cli":
             try:
                 ang = json.loads(repo.read_text("angular.json") or "{}")
                 project = next(iter(ang.get("projects", {})), None)
@@ -197,16 +203,32 @@ def detect_node(repo: RepoView, pm_hint: str | None = None) -> Detection | None:
                     publish = out + ("/browser" if "application" in str(ang["projects"][project]["architect"]["build"].get("builder", "")) else "")
             except (KeyError, TypeError, json.JSONDecodeError, StopIteration):
                 pass
-        notes = [] if "build" in scripts else ["No build script found; the folder is published as-is"]
-        return _workspace_note(workspace_deps, Detection(runtime="static", framework=static, language_version=version, package_manager=pm,
-                         build_command=build if "build" in scripts else "", publish_directory=publish, port=8080,
-                         evidence=evidence, notes=notes))
+        if "build" not in scripts:
+            publish = "."
+        notes = [f"Served by Rover's Node.js production server from {publish}/ (SPA fallback to index.html)"]
+        if "build" not in scripts:
+            notes.append("No build script found; the folder is served as-is")
+        return _workspace_note(workspace_deps, Detection(runtime="node", framework=spa, language_version=version, package_manager=pm,
+                         build_command=build, start_command=spa_start_command(publish), publish_directory=publish,
+                         evidence=evidence, notes=notes, http=True))
 
     notes: list[str] = []
+    if server == "next":
+        config = next((repo.read_text(f) for f in ("next.config.js", "next.config.mjs", "next.config.ts")
+                       if repo.exists(f)), "") or ""
+        if re.search(r"output\s*:\s*['\"]export['\"]", config):
+            # `next start` refuses an exported build; serve out/ with Rover's Node.js server instead.
+            return _workspace_note(workspace_deps, Detection(
+                runtime="node", framework="next", language_version=version, package_manager=pm, build_command=build,
+                start_command=spa_start_command("out"), publish_directory="out", evidence=evidence, http=True,
+                notes=["next.config uses output: 'export'; Rover's Node.js server serves the exported out/ folder"]))
     if "start" in scripts:
         start = _node_run(pm, "start")
     elif server == "next":
-        start, notes = _node_run(pm, "start"), ["Add a \"start\": \"next start\" script to package.json"]
+        # No start script: run Next's production server directly (honours $PORT), without editing the project.
+        start = {"npm": "npx next start", "yarn": "yarn next start", "pnpm": "pnpm exec next start",
+                 "bun": "bunx next start"}.get(pm, "npx next start")
+        notes = ["No \"start\" script in package.json; Rover runs `next start` (server rendering, API routes)"]
     elif pkg.get("main") and repo.exists(pkg["main"]):
         start = f"node {pkg['main']}"
     else:
@@ -443,18 +465,27 @@ def detect_other(repo: RepoView) -> Detection | None:
     return None
 
 
-def detect_static(repo: RepoView) -> Detection | None:
+def detect_html(repo: RepoView) -> Detection | None:
+    """Plain HTML with no package.json: a Node.js web service serving the folder (no static hosting)."""
     if repo.exists("index.html"):
-        return Detection(runtime="static", publish_directory=".", port=8080, evidence=["index.html"])
+        return Detection(runtime="node", framework="html", start_command=spa_start_command("."), publish_directory=".",
+                         evidence=["index.html"], http=True,
+                         notes=["Served by Rover's Node.js production server (no build step)"])
     return None
 
 
 Detector = Callable[[RepoView], Detection | None]
-# Priority: an explicit Dockerfile wins, then language manifests, then plain static files.
+# Priority: an explicit Dockerfile wins, then language manifests, then a plain HTML folder.
 DETECTORS: list[Detector] = [detect_docker, detect_node, detect_python, detect_go, detect_rust, detect_java,
-                             detect_other, detect_static]
-BY_RUNTIME: dict[str, Detector] = {"docker": detect_docker, "node": detect_node, "python": detect_python,
-                                   "go": detect_go, "rust": detect_rust, "java": detect_java, "static": detect_static}
+                             detect_other, detect_html]
+
+
+def _detect_node_or_html(repo: RepoView) -> Detection | None:
+    return detect_node(repo) or detect_html(repo)
+
+
+BY_RUNTIME: dict[str, Detector] = {"docker": detect_docker, "node": _detect_node_or_html, "python": detect_python,
+                                   "go": detect_go, "rust": detect_rust, "java": detect_java}
 
 
 def detect(repo: RepoView) -> Detection | None:
@@ -467,28 +498,6 @@ def detect(repo: RepoView) -> Detection | None:
 
 def detect_for_runtime(repo: RepoView, runtime: str) -> Detection | None:
     """Suggestions for a runtime the user picked; None when that runtime's files are missing."""
-    if runtime == "static":
-        node = detect_node(repo)
-        if node and node.runtime == "static":
-            return node
-        if node:  # Node project forced to static: build output must be published
-            if node.framework == "next":
-                config = next((repo.read_text(f) for f in ("next.config.js", "next.config.mjs", "next.config.ts")
-                               if repo.exists(f)), "") or ""
-                if not re.search(r"output\s*:\s*['\"]export['\"]", config):
-                    return Detection(runtime="static", framework="next", package_manager=node.package_manager,
-                                     build_command=node.build_command, publish_directory="out", port=8080,
-                                     evidence=node.evidence, confidence="low", supported=False,
-                                     notes=["This Next.js app renders on a server (next.config has no output: 'export'), "
-                                            "so it cannot be a static site. Change the runtime to Node (web service) "
-                                            f"with start command \"{node.start_command or 'next start'}\", or add "
-                                            "output: 'export' to next.config to publish the out folder."])
-                return Detection(runtime="static", framework="next", package_manager=node.package_manager,
-                                 build_command=node.build_command, publish_directory="out", port=8080,
-                                 evidence=node.evidence, confidence="high")
-            return Detection(runtime="static", package_manager=node.package_manager, build_command=node.build_command,
-                             publish_directory="dist", port=8080, evidence=node.evidence, confidence="low",
-                             notes=["Set the publish directory to your build output"])
     fn = BY_RUNTIME.get(runtime)
     return fn(repo) if fn else None
 

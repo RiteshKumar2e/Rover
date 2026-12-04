@@ -101,16 +101,18 @@ def test_spring_boot_gets_port_flag_and_wrapper():
     assert d.start_command == "java -Dserver.port=$PORT -jar target/svc-2.0.jar"
 
 
-# ---- docker / static / unsupported / empty ----------------------------------------------------
+# ---- docker / front-end builds / unsupported / empty ----------------------------------------------------
 def test_docker_beats_manifests():
     d = detect(DictRepo({"Dockerfile": "FROM x\nEXPOSE 8000", "package.json": pkg(), "go.mod": "module x"}))
     assert d.runtime == "docker" and d.port == 8000
 
 
-def test_static_vite_and_plain():
+def test_vite_and_plain_html_run_as_node_web_services():
     v = detect(DictRepo({"package.json": pkg({"vite": "5"}, {"build": "vite build"}), "pnpm-lock.yaml": ""}))
-    assert (v.runtime, v.publish_directory, v.build_command) == ("static", "dist", "pnpm install --frozen-lockfile && pnpm run build")
-    assert detect(DictRepo({"index.html": "<h1>"})).publish_directory == "."
+    assert (v.runtime, v.publish_directory, v.build_command) == ("node", "dist", "pnpm install --frozen-lockfile && pnpm run build")
+    assert v.start_command == "node .rover/spa-server.mjs dist" and v.http
+    html = detect(DictRepo({"index.html": "<h1>"}))
+    assert (html.runtime, html.framework, html.start_command) == ("node", "html", "node .rover/spa-server.mjs .")
 
 
 def test_unsupported_runtime_is_honest():
@@ -174,7 +176,8 @@ def test_files_to_read_is_bounded_and_skips_ignored():
 
 def test_detect_for_runtime_and_invalid_override():
     repo = DictRepo({"package.json": pkg({"vite": "5"}, {"build": "vite build"})})
-    assert detect_for_runtime(repo, "static").publish_directory == "dist"
+    assert detect_for_runtime(repo, "node").publish_directory == "dist"
+    assert detect_for_runtime(repo, "static") is None  # no static-site runtime
     assert detect_for_runtime(repo, "go") is None  # invalid override: no go.mod
 
 
@@ -209,8 +212,8 @@ def test_resolve_keeps_legacy_user_values():
 def test_resolve_runtime_auto_and_pinned():
     auto = resolve({"runtime": "auto", "build_command": "", "start_command": ""}, [], None, NEW)
     assert auto.config["runtime"] == "node" and auto.changed == []
-    pinned = resolve({**SAVED, "runtime": "static"}, ["runtime"], PREV, NEW)
-    assert pinned.config["runtime"] == "static" and pinned.config["build_command"] == "npm ci"
+    pinned = resolve({**SAVED, "runtime": "docker"}, ["runtime"], PREV, NEW)
+    assert pinned.config["runtime"] == "docker" and pinned.config["build_command"] == "npm ci"
 
 
 # ---- generated Dockerfiles for the new runtimes ----------------------------------------------------

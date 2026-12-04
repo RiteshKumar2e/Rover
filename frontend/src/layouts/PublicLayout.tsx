@@ -32,7 +32,7 @@ function Footer() {
       <div className="site-footer__inner">
         <div className="site-footer__lead">
           <Link to="/" aria-label="Rover home"><RoverWordmark /></Link>
-          <p>Build, deploy and run web services and static sites from Git. Every deploy is a record you can read.</p>
+          <p>Build, deploy and run web services from Git. Every deploy is a record you can read.</p>
           <Link className="status-link" to="/status"><span className="dot" aria-hidden="true" />System status</Link>
         </div>
         <nav className="site-footer__cols" aria-label="Footer">

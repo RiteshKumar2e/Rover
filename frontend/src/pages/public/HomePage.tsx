@@ -70,7 +70,7 @@ function Swimlane() {
 /* ---- 02 Workloads ------------------------------------------------------------------------------ */
 const WORKLOAD_NOTES: Record<string, string> = {
   '/platform/web-services': 'Node.js, Python, any Dockerfile',
-  '/platform/static-sites': 'Built once, served from the edge',
+  '/platform/frontend-apps': 'React, Vite and Next.js on Node.js',
   '/platform/background-workers': 'Long-running, no public port',
   '/platform/cron-jobs': 'Five-field cron, UTC',
   '/platform/databases': 'Managed PostgreSQL',
@@ -234,7 +234,7 @@ function NetworkPlan() {
           <text x="330" y="220" className="np-s">net · docs-site</text>
           <rect x="338" y="234" width="132" height="58" className="np-box" />
           <text x="404" y="260" className="np-t np-t--b" textAnchor="middle">docs-site</text>
-          <text x="404" y="278" className="np-s" textAnchor="middle">static site</text>
+          <text x="404" y="278" className="np-s" textAnchor="middle">web service</text>
           <line x1="404" y1="160" x2="404" y2="202" className="np-line np-line--blocked" />
           <g className="np-x" transform="translate(404 181)"><path d="M-6 -6 6 6 M6 -6 -6 6" /></g>
           <text x="414" y="185" className="np-s">no route</text>
@@ -282,8 +282,8 @@ export function HomePage() {
             <p className="hero__eyebrow"><span className="dot" aria-hidden="true" />Developer cloud · early access</p>
             <h1 id="hero-title">Ship from Git. <span>See exactly what runs.</span></h1>
             <p className="hero__lead">
-              Rover builds your repository on an isolated worker, health-checks the release, and runs it as a web service or
-              static site. Every deploy, log line and setting stays a record you can read.
+              Rover builds your repository on an isolated worker, health-checks the release, and runs it as a managed web
+              service. Every deploy, log line and setting stays a record you can read.
             </p>
             <div className="hero__actions">
               <Link className="btn btn--primary btn--lg" to="/register">Start building</Link>
@@ -404,7 +404,7 @@ def health():
       <Sheet index="09" label="Questions" title="Before you push.">
         <dl className="faq">
           {[
-            ['What can I deploy?', 'Web services in Node.js or Python, anything with a Dockerfile (including Go and Rust), and static sites.'],
+            ['What can I deploy?', 'Web services in Node.js or Python, anything with a Dockerfile (including Go and Rust), and front-end apps (React, Vite, Next.js) served by Node.js.'],
             ['Are free services always on?', 'No. Free services may sleep after inactivity. They are meant for development and hobby projects.'],
             ['Do I need to connect GitHub?', 'Not for public repositories. The GitHub App adds private repositories, commit selection and auto-deploy.'],
             ['What happens at a limit?', 'New deploys are blocked until the next period; running services keep running. There are no surprise charges.'],

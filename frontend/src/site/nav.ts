@@ -12,7 +12,7 @@ export interface NavGroup { label: string; links: NavLink[] }
 export const PLATFORM: NavLink[] = [
   { title: 'Platform overview', href: '/platform', description: 'How Rover builds and runs your code', icon: Layers },
   { title: 'Web services', href: '/platform/web-services', description: 'APIs and backends from Git', icon: Server, availability: 'available' },
-  { title: 'Static sites', href: '/platform/static-sites', description: 'Frontends built and served for you', icon: FileCode2, availability: 'available' },
+  { title: 'Front-end apps', href: '/platform/frontend-apps', description: 'React, Vite and Next.js as Node.js services', icon: FileCode2, availability: 'available' },
   { title: 'Deployments', href: '/platform/deployments', description: 'Auto-deploys, history and rollbacks', icon: Rocket, availability: 'available' },
   { title: 'Observability', href: '/platform/observability', description: 'Logs, metrics and health', icon: Activity, availability: 'available' },
   { title: 'Domains & HTTPS', href: '/platform/domains', description: 'Generated URLs and custom domains', icon: Globe, availability: 'available' },

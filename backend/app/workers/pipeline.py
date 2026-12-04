@@ -30,8 +30,8 @@ from app.services.quotas import instance_limits, record_usage, usage_report
 from app.services.edge import generated_cert_status
 from app.workers.logsink import LogSink
 from rover_engine.builders import source
-from rover_engine.builders.dockerfile_gen import (STATIC_NGINX_CONF, BuildSpec, BuildSpecError, env_file_for_build,
-                                                  render_dockerfile)
+from rover_engine.builders.dockerfile_gen import (SPA_SERVER_PATH, SPA_SERVER_SOURCE, BuildSpec, BuildSpecError,
+                                                  env_file_for_build, render_dockerfile)
 from rover_engine.orchestration.docker_runtime import DockerEngine
 from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, Runner, SubprocessRunner
 from rover_engine.routing.traefik import dynamic_config
@@ -292,7 +292,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             if not context.startswith(os.path.normpath(checkout_dir)) or not os.path.isdir(context):
                 raise RuntimeError(f"Root directory '{snapshot.get('root_directory')}' not found in repository")
             root_dir = (snapshot.get("root_directory") or "").strip("/")
-            if (root_dir and snapshot.get("runtime") in ("node", "static", "auto")
+            if (root_dir and snapshot.get("runtime") in ("node", "auto")
                     and not os.path.isfile(os.path.join(context, "package.json"))
                     and os.path.isfile(os.path.join(checkout_dir, "package.json"))):
                 # e.g. Next.js' "app/" folder chosen as the root: the project (package.json) is one level up.
@@ -329,9 +329,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             snapshot["detection"] = detected.to_dict() if detected else None
             snapshot["runtime"] = runtime
             port = int(snapshot.get("port") or 10000)
-            if runtime == "static":
-                port = 8080
-            elif runtime == "docker" and detected and detected.runtime == "docker" and snapshot.get("port") in (None, 10000):
+            if runtime == "docker" and detected and detected.runtime == "docker" and snapshot.get("port") in (None, 10000):
                 port = detected.port
             snapshot["port"] = port
 
@@ -348,9 +346,10 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                                  cache_key=org_id)
                 dockerfile = os.path.join(workdir, "Dockerfile.rover")
                 Path(dockerfile).write_text(render_dockerfile(spec), encoding="utf-8")
-                if runtime == "static":
+                if SPA_SERVER_PATH in (snapshot.get("start_command") or ""):
+                    # Front-end builds (React/Vite, ...) run as a Node.js web service on Rover's own server.
                     os.makedirs(os.path.join(context, ".rover"), exist_ok=True)
-                    Path(context, ".rover", "nginx.conf").write_text(STATIC_NGINX_CONF, encoding="utf-8")
+                    Path(context, SPA_SERVER_PATH).write_text(SPA_SERVER_SOURCE, encoding="utf-8")
             env_file = os.path.join(workdir, "build.env")
             fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -393,7 +392,11 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         profile = HardeningProfile(limits=ResourceLimits(memory_mb=ram_mb, cpu_millicores=cpu_m),
                                    network=network, oci_runtime=s.oci_runtime or None)
         if snapshot.get("runtime") == "static":
+            # Legacy only: a rollback to an image built before static hosting was removed (nginx needs these).
             profile.tmpfs_paths = ("/tmp", "/var/cache/nginx", "/var/run")
+        elif (snapshot.get("detection") or {}).get("framework") == "next" and SPA_SERVER_PATH not in (snapshot.get("start_command") or ""):
+            # next start writes its image-optimization and ISR cache here; the root filesystem is read-only.
+            profile.tmpfs_paths = ("/tmp", "/app/.next/cache")
         eng.ensure_network(network, _attachments())
         eng.remove_container(new_container)
         run_env = {**env, "PORT": str(port), "ROVER_SERVICE": slug, "ROVER_DEPLOYMENT_ID": deployment_id}

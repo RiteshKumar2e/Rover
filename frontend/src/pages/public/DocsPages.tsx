@@ -132,7 +132,7 @@ function Layout({ current, children, toc }: { current?: string; children: React.
 }
 
 export function DocsIndexPage() {
-  usePageMeta('Documentation', 'Rover documentation: deploy web services and static sites, configure builds, environment variables, domains, logs and troubleshooting.')
+  usePageMeta('Documentation', 'Rover documentation: deploy web services and front-end apps, configure builds, environment variables, domains, logs and troubleshooting.')
   return (
     <Layout>
       <VStack gap={6}>

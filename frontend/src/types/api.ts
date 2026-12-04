@@ -67,7 +67,7 @@ export interface ProjectLifecycle {
 }
 
 export type ServiceStatus = 'created' | 'deploying' | 'live' | 'failed' | 'stopped' | 'suspended' | 'deleted'
-export type Runtime = 'auto' | 'node' | 'python' | 'go' | 'rust' | 'java' | 'docker' | 'static'
+export type Runtime = 'auto' | 'node' | 'python' | 'go' | 'rust' | 'java' | 'docker'
 export type OverridableField = 'runtime' | 'root_directory' | 'build_command' | 'start_command' | 'publish_directory' | 'port'
 
 export interface Detection {
@@ -107,7 +107,7 @@ export interface Service {
   project_id: string
   name: string
   slug: string
-  kind: 'web_service' | 'static_site'
+  kind: 'web_service'
   status: ServiceStatus
   region: string
   instance_type: string

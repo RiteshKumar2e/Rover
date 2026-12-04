@@ -34,7 +34,7 @@ class Service(IdMixin, TimestampMixin, SoftDeleteMixin, Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     # Globally unique: it becomes the generated hostname {slug}.{DEPLOYMENT_BASE_DOMAIN}.
     slug: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), default="web_service", nullable=False)  # web_service | static_site
+    kind: Mapped[str] = mapped_column(String(20), default="web_service", nullable=False)  # web_service (static sites were converted in migration 0008)
     # created | deploying | live | failed | stopped | suspended
     status: Mapped[str] = mapped_column(String(20), default="created", nullable=False, index=True)
     region: Mapped[str] = mapped_column(String(32), default="local", nullable=False)
@@ -91,7 +91,7 @@ class ServiceConfiguration(IdMixin, TimestampMixin, Base):
     __tablename__ = "service_configurations"
 
     service_id: Mapped[str] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), unique=True)
-    runtime: Mapped[str] = mapped_column(String(20), nullable=False)  # node | python | docker | static
+    runtime: Mapped[str] = mapped_column(String(20), nullable=False)  # auto | node | python | go | rust | java | docker
     root_directory: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     build_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
     start_command: Mapped[str] = mapped_column(Text, default="", nullable=False)

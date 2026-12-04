@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from rover_engine.builders.dockerfile_gen import (BuildSpec, BuildSpecError, env_file_for_build,  # noqa: E402
-                                                  render_dockerfile)
+                                                  render_dockerfile, spa_start_command)
 from rover_engine.orchestration.docker_runtime import DockerEngine, parse_stats  # noqa: E402
 from rover_engine.orchestration.runner import CommandResult  # noqa: E402
 from rover_engine.routing.traefik import dynamic_config, generated_hostname, router_labels  # noqa: E402
@@ -35,9 +35,10 @@ def test_detect_nestjs_and_node_version():
     assert d.framework == "nestjs" and d.language_version == ">=20" and d.build_command == "npm ci"
 
 
-def test_detect_vite_static_site():
+def test_detect_vite_react_as_node_web_service():
     d = detect(DictRepo({"package.json": pkg({"vite": "5", "react": "18"}, {"build": "vite build"})}))
-    assert d.runtime == "static" and d.publish_directory == "dist" and d.build_command.endswith("npm run build")
+    assert d.runtime == "node" and d.publish_directory == "dist" and d.build_command.endswith("npm run build")
+    assert d.start_command == "node .rover/spa-server.mjs dist"
 
 
 def test_detect_fastapi_flask_django():
@@ -61,8 +62,8 @@ def test_dockerfile_wins_and_reads_expose():
     assert d.runtime == "docker" and d.port == 3000 and any("TOKEN" in n for n in d.notes)
 
 
-def test_plain_static_and_unknown():
-    assert detect(DictRepo({"index.html": "<html>"})).runtime == "static"
+def test_plain_html_and_unknown():
+    assert detect(DictRepo({"index.html": "<html>"})).runtime == "node"
     assert detect(DictRepo({"README.md": "x"})) is None
 
 
@@ -81,11 +82,12 @@ def test_commands_cannot_inject_instructions():
     assert '\\"quoted\\"' in df  # JSON-escaped in exec form
 
 
-def test_static_dockerfile_and_publish_dir_guard():
-    df = render_dockerfile(BuildSpec("static", "npm run build", publish_directory="dist"))
-    assert "nginx-unprivileged" in df and "COPY --from=build /app/dist/" in df
+def test_no_static_runtime_and_publish_dir_guard():
     with pytest.raises(BuildSpecError):
-        render_dockerfile(BuildSpec("static", "", publish_directory="../secrets"))
+        render_dockerfile(BuildSpec("static", "npm run build", publish_directory="dist"))
+    assert spa_start_command("dist") == "node .rover/spa-server.mjs dist"
+    with pytest.raises(BuildSpecError):
+        spa_start_command("../secrets")
 
 
 def test_build_env_file_quoting():
