@@ -15,6 +15,7 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 ![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-3178C6)
 ![Database](https://img.shields.io/badge/database-Turso%20(libSQL)-4FF8D2)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-success)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 **[rover.riteshkr.xyz](https://rover.riteshkr.xyz)** · [Dashboard](https://app.riteshkr.xyz) · [API docs](https://api.riteshkr.xyz/api/docs) · [API health](https://api.riteshkr.xyz/api/health)
 
@@ -104,7 +105,8 @@ Then open **http://localhost:8080**. Full setup instructions follow below.
 14. [Backup and recovery](#14-backup-and-recovery)
 15. [Development](#15-development)
 16. [Repository layout](#16-repository-layout)
-17. [Author](#author)
+17. [License](#license)
+18. [Author](#author)
 
 ---
 
@@ -618,6 +620,15 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 | [CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md) | Named Cloudflare Tunnel and DNS setup |
 | [regions.md](docs/regions.md) | Deployment regions and how one becomes deployable |
 | [launch-checklist.md](docs/launch-checklist.md) | Checks before inviting users |
+
+---
+
+## License
+
+Copyright 2026 Ritesh Kumar.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). You may use, modify and distribute Rover
+under its terms; it is provided "as is", without warranties or conditions of any kind.
 
 ---
 
