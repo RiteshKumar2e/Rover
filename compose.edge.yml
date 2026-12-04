@@ -50,7 +50,9 @@ services:
   # temporary Quick Tunnel in docker-compose.yml; run one or the other.
   edge-tunnel:
     image: cloudflare/cloudflared:2026.11.2
-    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
+    # http2 (TCP) instead of the default QUIC (UDP): all four QUIC connections repeatedly timed out together
+    # ("failed to accept QUIC stream: timeout: no recent network activity"), dropping in-flight requests.
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--metrics", "0.0.0.0:2000", "run"]
     environment:
       # Never commit this. It lives in backend/.env (git-ignored) as CLOUDFLARE_TUNNEL_TOKEN.
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in backend/.env (Cloudflare Zero Trust > Networks > Tunnels)}
@@ -71,6 +73,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 128m
-    cpus: 0.25
+    # Every public request (site, API and deployed services) is proxied by this one process; 0.25 CPU and
+    # 128 MB throttled it under load. Ceilings only: idle usage is unchanged.
+    mem_limit: 256m
+    cpus: 1.0
     restart: unless-stopped

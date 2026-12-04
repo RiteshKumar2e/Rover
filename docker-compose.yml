@@ -144,8 +144,10 @@ services:
       start_period: 30s
       start_interval: 1s
       retries: 5
-    mem_limit: 64m
-    cpus: 0.25
+    # Every page view and /api call passes through here. At 0.25 CPU nginx hit its quota at ~1,400 req/s
+    # (measured 2026-12-04); 1.0 CPU is a ceiling, not a reservation, so idle cost is unchanged.
+    mem_limit: 128m
+    cpus: 1.0
     restart: unless-stopped
 
   # Temporary public URL for the Rover app: https://<random>.trycloudflare.com (no account, no domain).
