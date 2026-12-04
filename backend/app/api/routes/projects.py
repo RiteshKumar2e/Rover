@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import current_user, get_project, membership, verified_user
@@ -20,9 +20,10 @@ from app.services.state_machine import FAILED
 router = APIRouter(prefix="/api", tags=["projects"])
 
 
-def _project_out(db: Session, p: Project) -> ProjectOut:
-    count = db.scalar(select(func.count()).select_from(Service).where(
-        Service.project_id == p.id, Service.deleted_at.is_(None))) or 0
+def _project_out(db: Session, p: Project, count: int | None = None) -> ProjectOut:
+    if count is None:
+        count = db.scalar(select(func.count()).select_from(Service).where(
+            Service.project_id == p.id, Service.deleted_at.is_(None))) or 0
     return ProjectOut(id=p.id, organization_id=p.organization_id, name=p.name, description=p.description,
                       service_count=count, lifecycle_status=p.lifecycle_status, suspended_at=p.suspended_at,
                       created_at=p.created_at, updated_at=p.updated_at)
@@ -42,9 +43,14 @@ def rename_org(org_id: str, body: ProjectPatch, user: User = Depends(current_use
 @router.get("/orgs/{org_id}/projects", response_model=list[ProjectOut])
 def list_projects(org_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     membership(db, user, org_id)
-    rows = db.scalars(select(Project).where(Project.organization_id == org_id, Project.deleted_at.is_(None))
+    # One query for every project's service count (was one COUNT round trip per project).
+    counts = (select(Service.project_id, func.count().label("n")).where(Service.deleted_at.is_(None))
+              .group_by(Service.project_id).subquery())
+    rows = db.execute(select(Project, func.coalesce(counts.c.n, 0))
+                      .outerjoin(counts, counts.c.project_id == Project.id)
+                      .where(Project.organization_id == org_id, Project.deleted_at.is_(None))
                       .order_by(Project.created_at.desc())).all()
-    return [_project_out(db, p) for p in rows]
+    return [_project_out(db, p, n) for p, n in rows]
 
 
 @router.post("/orgs/{org_id}/projects", response_model=ProjectOut, status_code=201)
@@ -144,9 +150,11 @@ def overview(org_id: str, user: User = Depends(current_user), db: Session = Depe
     # (audit, billing usage) but no longer counts on the dashboard.
     existing = [s.id for s in services]
     of_existing = (Deployment.organization_id == org_id, Deployment.service_id.in_(existing))
-    total = db.scalar(select(func.count()).select_from(Deployment).where(*of_existing)) or 0
-    failed = db.scalar(select(func.count()).select_from(Deployment).where(
-        *of_existing, Deployment.status == FAILED, Deployment.created_at >= since)) or 0
+    # Both counts in one round trip.
+    total, failed = db.execute(select(
+        func.count(),
+        func.coalesce(func.sum(case((and_(Deployment.status == FAILED, Deployment.created_at >= since), 1), else_=0)), 0),
+    ).select_from(Deployment).where(*of_existing)).one()
     names = {s.id: s.name for s in services}
     recent = db.scalars(select(Deployment).where(*of_existing)
                         .order_by(Deployment.created_at.desc()).limit(8)).all()

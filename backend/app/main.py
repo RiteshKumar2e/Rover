@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -15,6 +17,7 @@ from app.core.db import SessionLocal, engine
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_EXEMPT = {"/api/github/webhook"}
+CHECK_TTL = 3.0  # seconds a health/status result is reused
 
 
 def _report_database_source() -> None:
@@ -144,7 +147,21 @@ def create_app() -> FastAPI:
     for r in (auth.router, contact.router, regions.router, projects.router, services.router, platform.router, github.router, git.router, infrastructure.router):
         app.include_router(r)
 
-    def _checks() -> dict[str, str]:
+    # /api/health and /api/status are public and unauthenticated. Each check costs a Turso round trip and a
+    # Redis ping, so the result is shared for CHECK_TTL seconds: a flood of anonymous requests turns into at
+    # most one database query per TTL instead of one per request (and never into new Redis connections).
+    check_lock = threading.Lock()
+    check_cache: dict = {"at": float("-inf"), "checks": None}
+    redis_client: dict = {}
+
+    def _redis():
+        if "c" not in redis_client:
+            import redis
+
+            redis_client["c"] = redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        return redis_client["c"]
+
+    def _run_checks() -> dict[str, str]:
         checks = {"database": "ok"}
         try:
             with engine.connect() as conn:
@@ -152,13 +169,20 @@ def create_app() -> FastAPI:
         except Exception:
             checks["database"] = "unavailable"
         try:
-            import redis
-
-            redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5).ping()
+            _redis().ping()
             checks["queue"] = "ok"
         except Exception:
             checks["queue"] = "unavailable"
         return checks
+
+    def _checks() -> dict[str, str]:
+        if time.monotonic() - check_cache["at"] < CHECK_TTL:
+            return check_cache["checks"]
+        with check_lock:  # one thread refreshes; the others wait and reuse its result
+            if time.monotonic() - check_cache["at"] >= CHECK_TTL:
+                check_cache["checks"] = _run_checks()
+                check_cache["at"] = time.monotonic()
+            return check_cache["checks"]
 
     @app.get("/api/status", tags=["system"])
     def status_page():
@@ -168,19 +192,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health", tags=["system"])
     def health():
-        checks = {"database": "ok"}
-        try:
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-        except Exception:
-            checks["database"] = "unavailable"
-        try:
-            import redis
-
-            redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5).ping()
-            checks["queue"] = "ok"
-        except Exception:
-            checks["queue"] = "unavailable"
+        checks = _checks()
         ok = all(v == "ok" for v in checks.values())
         return JSONResponse({"status": "ok" if ok else "degraded", "checks": checks}, status_code=200 if ok else 503)
 

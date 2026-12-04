@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import time
 
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 import app.core.libsql_dialect  # noqa: F401  (registers the sqlite+libsql dialect)
@@ -42,15 +44,47 @@ def is_sqlite_family(url: str) -> bool:
     return url.startswith(("sqlite", "libsql"))
 
 
+# A pooled Turso connection idle longer than this is pinged before reuse. Measured 2026-12-04: a connection
+# idle 25 s was still usable, and pool_recycle retires every connection at 30 s anyway.
+REMOTE_PING_AFTER_IDLE_SECONDS = 20.0
+
+
 def make_engine(url: str, auth_token: str = "", autocommit: bool = False) -> Engine:
     sa_url, connect_args = resolve_database_url(url, auth_token)
-    kwargs: dict = {"pool_pre_ping": True}
+    remote = sa_url.startswith("sqlite+libsql://") and not sa_url.startswith("sqlite+libsql:///")
+    # pool_pre_ping costs a full network round trip on EVERY checkout. Against Turso that doubled the
+    # time of each request (measured: SELECT 1 took 205 ms without it, 418 ms with it), so remote engines
+    # ping only connections that sat idle (see _ping_if_idle); local files keep the cheap pre-ping.
+    kwargs: dict = {"pool_pre_ping": not remote}
     if connect_args:
         kwargs["connect_args"] = connect_args
-    if sa_url.startswith("sqlite+libsql://") and "://" in sa_url and not sa_url.startswith("sqlite+libsql:///"):
+    if remote:
         # Remote Turso: the server closes idle streams, so never reuse a pooled connection for long.
         kwargs["pool_recycle"] = 30
+        # Sync FastAPI routes run on AnyIO's 40-thread pool. SQLAlchemy's default (5 + 10 overflow) left 25 of
+        # those threads queueing for a connection while each held one for several ~200 ms round trips.
+        # Turso connections are HTTP streams, so matching the thread pool is cheap.
+        kwargs["pool_size"] = int(os.environ.get("ROVER_DB_POOL_SIZE", "20"))
+        kwargs["max_overflow"] = int(os.environ.get("ROVER_DB_MAX_OVERFLOW", "20"))
     eng = create_engine(sa_url, **kwargs)
+
+    if remote:
+        @event.listens_for(eng, "checkin")
+        def _mark_used(_dbapi_conn, record):
+            record.info["rover_last_used"] = time.monotonic()
+
+        @event.listens_for(eng, "checkout")
+        def _ping_if_idle(dbapi_conn, record, _proxy):
+            last = record.info.get("rover_last_used")
+            if last is None or time.monotonic() - last < REMOTE_PING_AFTER_IDLE_SECONDS:
+                return  # brand-new or recently used: known good, skip the round trip
+            try:
+                cur = dbapi_conn.cursor()
+                cur.execute("SELECT 1")
+                cur.close()
+            except Exception as exc:  # noqa: BLE001
+                # The pool discards this connection and checks out a fresh one (SQLAlchemy retries).
+                raise DisconnectionError("idle Turso connection failed its ping") from exc
 
     @event.listens_for(eng, "handle_error")
     def _dropped_stream(ctx):  # a closed Turso connection must leave the pool, not be handed out again

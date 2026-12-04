@@ -6,17 +6,14 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.models import Organization, OrganizationMember, Project, Service, User
-from app.security.sessions import SESSION_COOKIE, lookup_session
+from app.security.sessions import SESSION_COOKIE, lookup_session_user
 
 ROLE_RANK = {"member": 0, "admin": 1, "owner": 2}
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    sess = lookup_session(db, request.cookies.get(SESSION_COOKIE))
-    if sess is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
-    user = db.get(User, sess.user_id)
-    if user is None or user.deleted_at is not None:
+    user = lookup_session_user(db, request.cookies.get(SESSION_COOKIE))
+    if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
     return user
 

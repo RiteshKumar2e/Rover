@@ -38,6 +38,25 @@ def lookup_session(db: Session, token: str | None) -> UserSession | None:
     return sess
 
 
+def lookup_session_user(db: Session, token: str | None) -> User | None:
+    """The signed-in user for a session cookie, in ONE query (session joined to its user).
+    Runs on every authenticated request; each Turso round trip is ~200 ms from the origin, so this saves
+    one per request compared with lookup_session() followed by db.get(User)."""
+    if not token:
+        return None
+    row = db.execute(select(UserSession, User).join(User, User.id == UserSession.user_id)
+                     .where(UserSession.token_hash == hash_token(token))).first()
+    if row is None:
+        return None
+    sess, user = row
+    if sess.revoked_at is not None or user.deleted_at is not None:
+        return None
+    expires = sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=utcnow().tzinfo)
+    if expires <= utcnow():
+        return None
+    return user
+
+
 def revoke_session(db: Session, token: str | None, response: Response) -> None:
     sess = lookup_session(db, token)
     if sess:
