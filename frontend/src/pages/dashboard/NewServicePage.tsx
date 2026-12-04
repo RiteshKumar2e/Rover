@@ -304,8 +304,10 @@ export function NewServicePage() {
   // Taking a suggestion = the field is no longer the user's; the derived config shows the suggestion.
   const applySuggestion = (field: OverridableField) => setTouched((t) => t.filter((x) => x !== field))
 
-  const blockedReason = detection && !detection.supported && config.runtime === 'auto'
-    ? `${runtimeLabel(detection.runtime)} needs a Dockerfile` : null
+  // A static site of a project that needs a server (e.g. Next.js without output: 'export') used to be
+  // created anyway and then failed at "Preparing"; block it here like an unsupported auto runtime.
+  const blockedReason = detection && !detection.supported && (config.runtime === 'auto' || isStatic)
+    ? (isStatic ? 'This project cannot be a static site' : `${runtimeLabel(detection.runtime)} needs a Dockerfile`) : null
   const effectiveProject = projectId || (projects.data?.length === 1 ? projects.data[0].id : '')
 
   const create = useMutation({
@@ -427,6 +429,11 @@ export function NewServicePage() {
                 status={errors.root_directory ? { type: 'error', message: errors.root_directory } : undefined} />
             )}
             <DetectionSummary detection={detection} error={insp?.selected?.error} />
+            {isStatic && detection && !detection.supported ? (
+              <Banner status="info" title="Deploy it as a Web service instead"
+                description="Rover runs the app's own server (for Next.js: npm start) and suggests the commands."
+                endContent={<Button label="Switch to Web service" size="sm" onClick={() => setServiceType('web_service')} />} />
+            ) : null}
             {!isStatic && detection?.runtime === 'static' && !touched.includes('runtime') ? (
               <Banner status="info" title="This folder looks like a static site"
                 description="It has a front-end build and no server. Static sites are served by Rover without a running process."
@@ -530,7 +537,7 @@ export function NewServicePage() {
             <HStack gap={2} hAlign="end">
               <Button label="Back" onClick={() => setStep(1)} />
               <Button label="Create and deploy" variant="primary" isLoading={create.isPending}
-                isDisabled={!me?.user.email_verified || !regionInfo?.available} onClick={() => create.mutate()} />
+                isDisabled={!me?.user.email_verified || !regionInfo?.available || !!blockedReason} onClick={() => create.mutate()} />
             </HStack>
           </VStack>
         </Card>
