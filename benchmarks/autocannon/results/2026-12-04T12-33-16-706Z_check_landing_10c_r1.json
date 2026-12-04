@@ -1,0 +1,193 @@
+{
+  "summary": {
+    "label": "check",
+    "scenario": "landing",
+    "target": "https://rover.riteshkr.xyz",
+    "rep": 1,
+    "started": "2026-12-04T12:33:16.706Z",
+    "config": {
+      "connections": 10,
+      "perWorker": 10,
+      "workers": 1,
+      "duration": 10,
+      "timeout": 10
+    },
+    "requests": {
+      "attempted": 255,
+      "completed": 245,
+      "ok2xx": 245,
+      "non2xx": 0,
+      "errors": 0,
+      "timeouts": 0,
+      "errorRatePct": 0
+    },
+    "throughput": {
+      "okPerSec": 24,
+      "completedPerSec": 24,
+      "bytesPerSec": 49096
+    },
+    "latencyMs": {
+      "avg": 402.8,
+      "p50": 361,
+      "p75": 372,
+      "p90": 394,
+      "p97_5": 1232,
+      "p99": 1291,
+      "max": 1322
+    },
+    "statusCodes": {
+      "200": {
+        "count": 245
+      }
+    },
+    "errorCodes": {},
+    "client": {
+      "platform": "win32 10.0.26200",
+      "cpus": 4,
+      "node": "v22.12.0",
+      "autocannon": "8.0.0",
+      "machineCpuPct": 45.5,
+      "mainLoopDelayP99Ms": 37.4,
+      "peakRssMb": 62
+    },
+    "containers": {
+      "rover-worker": {
+        "cpuPctPeak": 0.2,
+        "memMbPeak": 66.1,
+        "pidsPeak": 5,
+        "samples": 3
+      },
+      "rover-api-1": {
+        "cpuPctPeak": 0.23,
+        "memMbPeak": 77.1,
+        "pidsPeak": 9,
+        "samples": 3
+      },
+      "rover-edge-tunnel-1": {
+        "cpuPctPeak": 6.66,
+        "memMbPeak": 25.5,
+        "pidsPeak": 9,
+        "samples": 3
+      },
+      "rover-frontend-1": {
+        "cpuPctPeak": 1.74,
+        "memMbPeak": 10.1,
+        "pidsPeak": 3,
+        "samples": 3
+      },
+      "rover-redis-1": {
+        "cpuPctPeak": 0.74,
+        "memMbPeak": 9.8,
+        "pidsPeak": 6,
+        "samples": 3
+      },
+      "rover-cloudflared-1": {
+        "cpuPctPeak": 0.13,
+        "memMbPeak": 15.7,
+        "pidsPeak": 9,
+        "samples": 3
+      },
+      "rover-traefik": {
+        "cpuPctPeak": 0,
+        "memMbPeak": 66.9,
+        "pidsPeak": 9,
+        "samples": 3
+      }
+    }
+  },
+  "raw": {
+    "url": "https://rover.riteshkr.xyz",
+    "connections": 10,
+    "sampleInt": 1000,
+    "pipelining": 1,
+    "duration": 10.2,
+    "samples": 10,
+    "start": "2026-12-04T12:33:16.712Z",
+    "finish": "2026-12-04T12:33:26.908Z",
+    "errors": 0,
+    "timeouts": 0,
+    "mismatches": 0,
+    "non2xx": 0,
+    "resets": 0,
+    "1xx": 0,
+    "2xx": 245,
+    "3xx": 0,
+    "4xx": 0,
+    "5xx": 0,
+    "statusCodeStats": {
+      "200": {
+        "count": 245
+      }
+    },
+    "latency": {
+      "average": 402.84,
+      "mean": 402.84,
+      "stddev": 181.16,
+      "min": 334,
+      "max": 1322,
+      "p0_001": 334,
+      "p0_01": 334,
+      "p0_1": 334,
+      "p1": 335,
+      "p2_5": 337,
+      "p10": 343,
+      "p25": 350,
+      "p50": 361,
+      "p75": 372,
+      "p90": 394,
+      "p97_5": 1232,
+      "p99": 1291,
+      "p99_9": 1322,
+      "p99_99": 1322,
+      "p99_999": 1322,
+      "totalCount": 245
+    },
+    "requests": {
+      "average": 24.5,
+      "mean": 24.5,
+      "stddev": 8.34,
+      "min": 24,
+      "max": 29,
+      "total": 245,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 0,
+      "p10": 0,
+      "p25": 25,
+      "p50": 27,
+      "p75": 29,
+      "p90": 29,
+      "p97_5": 29,
+      "p99": 29,
+      "p99_9": 29,
+      "p99_99": 29,
+      "p99_999": 29,
+      "sent": 255
+    },
+    "throughput": {
+      "average": 50084.8,
+      "mean": 50084.8,
+      "stddev": 17037.33,
+      "min": 49030,
+      "max": 59310,
+      "total": 500782,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 0,
+      "p10": 0,
+      "p25": 51135,
+      "p50": 55231,
+      "p75": 59263,
+      "p90": 59327,
+      "p97_5": 59327,
+      "p99": 59327,
+      "p99_9": 59327,
+      "p99_99": 59327,
+      "p99_999": 59327
+    }
+  }
+}

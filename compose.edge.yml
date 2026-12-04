@@ -73,8 +73,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Every public request (site, API and deployed services) is proxied by this one process; 0.25 CPU and
-    # 128 MB throttled it under load. Ceilings only: idle usage is unchanged.
+    # Every public request (site, API and deployed services) is proxied by this one process. At 500
+    # connections it hit a 1.0-CPU ceiling (peaks 109-137 %, measured 2026-12-04). Ceilings only: idle usage
+    # is unchanged.
     mem_limit: 256m
-    cpus: 1.0
+    cpus: 2.0
     restart: unless-stopped

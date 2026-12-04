@@ -27,7 +27,7 @@ from app.security.crypto import (
 )
 from app.security.ratelimit import client_ip, hit, limit_auth
 from app.security.sessions import (
-    SESSION_COOKIE, create_session, lookup_session, revoke_all_sessions, revoke_session,
+    SESSION_COOKIE, create_session, lookup_session, lookup_session_user, revoke_all_sessions, revoke_session,
 )
 from app.services.audit import audit
 from app.services import oauth
@@ -223,9 +223,8 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 @router.get("/session", response_model=SessionOut)
 def session(request: Request, db: Session = Depends(get_db)):
     """Like /me, but answers 200 for signed-out visitors so the app can check quietly."""
-    sess = lookup_session(db, request.cookies.get(SESSION_COOKIE))
-    user = db.get(User, sess.user_id) if sess else None
-    if user is None or user.deleted_at is not None:
+    user = lookup_session_user(db, request.cookies.get(SESSION_COOKIE))  # one query, not two
+    if user is None:
         return SessionOut(authenticated=False)
     return SessionOut(authenticated=True, me=me_out(db, user))
 
@@ -367,7 +366,7 @@ def reset_password(body: ResetPasswordIn, db: Session = Depends(get_db)):
 
 
 @router.get("/providers")
-def providers():
+async def providers():  # settings only, no I/O: runs on the event loop instead of taking a worker thread
     """Which sign-in methods are available, for the login page."""
     s = get_settings()
     return {"turnstile": bool(s.turnstile_secret_key),

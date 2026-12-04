@@ -1,0 +1,194 @@
+{
+  "summary": {
+    "label": "before-public",
+    "scenario": "landing",
+    "target": "https://rover.riteshkr.xyz",
+    "rep": 3,
+    "started": "2026-12-04T12:36:23.574Z",
+    "config": {
+      "connections": 500,
+      "perWorker": 125,
+      "workers": 4,
+      "duration": 60,
+      "timeout": 10
+    },
+    "requests": {
+      "attempted": 19143,
+      "completed": 18643,
+      "ok2xx": 18643,
+      "non2xx": 0,
+      "errors": 0,
+      "timeouts": 0,
+      "errorRatePct": 0
+    },
+    "throughput": {
+      "okPerSec": 304.9,
+      "completedPerSec": 304.9,
+      "bytesPerSec": 623166
+    },
+    "latencyMs": {
+      "avg": 1609.4,
+      "p50": 1389,
+      "p75": 1944,
+      "p90": 2461,
+      "p97_5": 5486,
+      "p99": 5966,
+      "max": 7939
+    },
+    "statusCodes": {
+      "200": {
+        "count": 18643
+      }
+    },
+    "errorCodes": "n/a with workers > 1",
+    "client": {
+      "platform": "win32 10.0.26200",
+      "cpus": 4,
+      "node": "v22.12.0",
+      "autocannon": "8.0.0",
+      "machineCpuPct": 97.7,
+      "mainLoopDelayP99Ms": 103.5,
+      "peakRssMb": 244
+    },
+    "containers": {
+      "rover-worker": {
+        "cpuPctPeak": 87.2,
+        "memMbPeak": 79.5,
+        "pidsPeak": 20,
+        "samples": 12
+      },
+      "rover-api-1": {
+        "cpuPctPeak": 119.19,
+        "memMbPeak": 93.1,
+        "pidsPeak": 15,
+        "samples": 12
+      },
+      "rover-edge-tunnel-1": {
+        "cpuPctPeak": 136.98,
+        "memMbPeak": 63,
+        "pidsPeak": 9,
+        "samples": 12
+      },
+      "rover-frontend-1": {
+        "cpuPctPeak": 91.77,
+        "memMbPeak": 12.1,
+        "pidsPeak": 3,
+        "samples": 12
+      },
+      "rover-redis-1": {
+        "cpuPctPeak": 23.41,
+        "memMbPeak": 12.8,
+        "pidsPeak": 13,
+        "samples": 12
+      },
+      "rover-cloudflared-1": {
+        "cpuPctPeak": 2.41,
+        "memMbPeak": 15.7,
+        "pidsPeak": 9,
+        "samples": 12
+      },
+      "rover-traefik": {
+        "cpuPctPeak": 0,
+        "memMbPeak": 66.9,
+        "pidsPeak": 9,
+        "samples": 12
+      }
+    }
+  },
+  "raw": {
+    "url": "https://rover.riteshkr.xyz",
+    "connections": 500,
+    "sampleInt": 1000,
+    "pipelining": 1,
+    "workers": 4,
+    "duration": 61.15,
+    "samples": 223,
+    "start": "2026-12-04T12:36:26.671Z",
+    "finish": "2026-12-04T12:37:27.820Z",
+    "errors": 0,
+    "timeouts": 0,
+    "mismatches": 0,
+    "non2xx": 0,
+    "resets": 0,
+    "1xx": 0,
+    "2xx": 18643,
+    "3xx": 0,
+    "4xx": 0,
+    "5xx": 0,
+    "statusCodeStats": {
+      "200": {
+        "count": 18643
+      }
+    },
+    "latency": {
+      "average": 1609.43,
+      "mean": 1609.43,
+      "stddev": 915.84,
+      "min": 301,
+      "max": 7939,
+      "p0_001": 301,
+      "p0_01": 332,
+      "p0_1": 379,
+      "p1": 578,
+      "p2_5": 684,
+      "p10": 847,
+      "p25": 1029,
+      "p50": 1389,
+      "p75": 1944,
+      "p90": 2461,
+      "p97_5": 5486,
+      "p99": 5966,
+      "p99_9": 6353,
+      "p99_99": 7834,
+      "p99_999": 7939,
+      "totalCount": 18643
+    },
+    "requests": {
+      "average": 335.35,
+      "mean": 335.35,
+      "stddev": 121.4,
+      "min": 84,
+      "max": 556,
+      "total": 18643,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 84,
+      "p10": 173,
+      "p25": 256,
+      "p50": 343,
+      "p75": 428,
+      "p90": 489,
+      "p97_5": 534,
+      "p99": 556,
+      "p99_9": 556,
+      "p99_99": 556,
+      "p99_999": 556,
+      "sent": 19143
+    },
+    "throughput": {
+      "average": 685455.13,
+      "mean": 685455.13,
+      "stddev": 248063.11,
+      "min": 171689,
+      "max": 1136403,
+      "total": 38106581,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 171775,
+      "p10": 353791,
+      "p25": 523519,
+      "p50": 701439,
+      "p75": 875007,
+      "p90": 999423,
+      "p97_5": 1091583,
+      "p99": 1136639,
+      "p99_9": 1136639,
+      "p99_99": 1136639,
+      "p99_999": 1136639
+    }
+  }
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -7,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
@@ -152,14 +154,14 @@ def create_app() -> FastAPI:
     # most one database query per TTL instead of one per request (and never into new Redis connections).
     check_lock = threading.Lock()
     check_cache: dict = {"at": float("-inf"), "checks": None}
-    redis_client: dict = {}
+    shared: dict = {}
 
     def _redis():
-        if "c" not in redis_client:
+        if "c" not in shared:
             import redis
 
-            redis_client["c"] = redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5)
-        return redis_client["c"]
+            shared["c"] = redis.Redis.from_url(s.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        return shared["c"]
 
     def _run_checks() -> dict[str, str]:
         checks = {"database": "ok"}
@@ -175,29 +177,39 @@ def create_app() -> FastAPI:
             checks["queue"] = "unavailable"
         return checks
 
-    def _checks() -> dict[str, str]:
-        if time.monotonic() - check_cache["at"] < CHECK_TTL:
-            return check_cache["checks"]
-        with check_lock:  # one thread refreshes; the others wait and reuse its result
+    def _refresh() -> dict[str, str]:
+        with check_lock:  # also guards callers outside the event loop
             if time.monotonic() - check_cache["at"] >= CHECK_TTL:
                 check_cache["checks"] = _run_checks()
                 check_cache["at"] = time.monotonic()
             return check_cache["checks"]
 
+    async def _checks() -> dict[str, str]:
+        # Fresh result: answered on the event loop, no worker thread. Stale: one request runs the blocking
+        # checks in the thread pool while the others await the asyncio lock (holding no thread) and reuse it.
+        if time.monotonic() - check_cache["at"] < CHECK_TTL:
+            return check_cache["checks"]
+        if "async_lock" not in shared:
+            shared["async_lock"] = asyncio.Lock()
+        async with shared["async_lock"]:
+            if time.monotonic() - check_cache["at"] < CHECK_TTL:
+                return check_cache["checks"]
+            return await run_in_threadpool(_refresh)
+
     @app.get("/api/status", tags=["system"])
-    def status_page():
+    async def status_page():
         """Same checks as /api/health, always 200, for the public status page."""
-        checks = _checks()
+        checks = await _checks()
         return {"status": "ok" if all(v == "ok" for v in checks.values()) else "degraded", "checks": checks}
 
     @app.get("/api/health", tags=["system"])
-    def health():
-        checks = _checks()
+    async def health():
+        checks = await _checks()
         ok = all(v == "ok" for v in checks.values())
         return JSONResponse({"status": "ok" if ok else "degraded", "checks": checks}, status_code=200 if ok else 503)
 
     @app.get("/api/config", tags=["system"])
-    def public_config():
+    async def public_config():  # settings only: runs on the event loop, never queues for a worker thread
         return {"deployment_base_domain": s.deployment_base_domain, "url_scheme": s.deployment_url_scheme,
                 "github_app_configured": s.github_configured, "email_backend": s.email_backend,
                 "custom_domain_target": s.custom_domain_target or None}

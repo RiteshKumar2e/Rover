@@ -1,0 +1,12 @@
+{
+  "name": "rover-benchmarks",
+  "private": true,
+  "description": "Reproducible autocannon load tests for Rover",
+  "type": "module",
+  "scripts": {
+    "bench": "node run.js"
+  },
+  "devDependencies": {
+    "autocannon": "8.0.0"
+  }
+}
