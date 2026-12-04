@@ -1,0 +1,156 @@
+{
+  "summary": {
+    "label": "after-shed-auth",
+    "scenario": "services",
+    "target": "http://frontend:8080",
+    "rep": 1,
+    "started": "2026-12-04T16:06:31.033Z",
+    "config": {
+      "connections": 500,
+      "perWorker": 125,
+      "workers": 4,
+      "duration": 60,
+      "timeout": 10
+    },
+    "requests": {
+      "attempted": 19906,
+      "completed": 17868,
+      "ok2xx": 42,
+      "non2xx": 17826,
+      "errors": 1538,
+      "timeouts": 1538,
+      "errorRatePct": 97.277
+    },
+    "throughput": {
+      "okPerSec": 0.7,
+      "completedPerSec": 294.9,
+      "bytesPerSec": 100646
+    },
+    "latencyMs": {
+      "avg": 714,
+      "p50": 384,
+      "p75": 704,
+      "p90": 1850,
+      "p97_5": 2973,
+      "p99": 5045,
+      "max": 10008
+    },
+    "statusCodes": {
+      "200": {
+        "count": 42
+      },
+      "503": {
+        "count": 17826
+      }
+    },
+    "errorCodes": "n/a with workers > 1",
+    "client": {
+      "platform": "linux 6.18.58.1-microsoft-standard-WSL2",
+      "cpus": 4,
+      "node": "v22.23.5",
+      "autocannon": "8.0.0",
+      "machineCpuPct": 60.6,
+      "mainLoopDelayP99Ms": 35,
+      "peakRssMb": 170
+    }
+  },
+  "raw": {
+    "url": "http://frontend:8080",
+    "connections": 500,
+    "sampleInt": 1000,
+    "pipelining": 1,
+    "workers": 4,
+    "duration": 60.59,
+    "samples": 240,
+    "start": "2026-12-04T16:06:39.228Z",
+    "finish": "2026-12-04T16:07:39.813Z",
+    "errors": 1538,
+    "timeouts": 1538,
+    "mismatches": 0,
+    "non2xx": 17826,
+    "resets": 0,
+    "1xx": 0,
+    "2xx": 42,
+    "3xx": 0,
+    "4xx": 0,
+    "5xx": 17826,
+    "statusCodeStats": {
+      "200": {
+        "count": 42
+      },
+      "503": {
+        "count": 17826
+      }
+    },
+    "latency": {
+      "average": 713.95,
+      "mean": 713.95,
+      "stddev": 1138.23,
+      "min": 2,
+      "max": 10008,
+      "p0_001": 2,
+      "p0_01": 2,
+      "p0_1": 11,
+      "p1": 24,
+      "p2_5": 30,
+      "p10": 45,
+      "p25": 105,
+      "p50": 384,
+      "p75": 704,
+      "p90": 1850,
+      "p97_5": 2973,
+      "p99": 5045,
+      "p99_9": 9944,
+      "p99_99": 9998,
+      "p99_999": 10008,
+      "totalCount": 17868
+    },
+    "requests": {
+      "average": 297.8,
+      "mean": 297.8,
+      "stddev": 316.2,
+      "min": 3,
+      "max": 1059,
+      "total": 17868,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 3,
+      "p10": 53,
+      "p25": 88,
+      "p50": 125,
+      "p75": 492,
+      "p90": 822,
+      "p97_5": 972,
+      "p99": 1059,
+      "p99_9": 1059,
+      "p99_99": 1059,
+      "p99_999": 1059,
+      "sent": 19906
+    },
+    "throughput": {
+      "average": 101632.22,
+      "mean": 101632.22,
+      "stddev": 108344.32,
+      "min": 1017,
+      "max": 359001,
+      "total": 6098118,
+      "p0_001": 0,
+      "p0_01": 0,
+      "p0_1": 0,
+      "p1": 0,
+      "p2_5": 1017,
+      "p10": 17967,
+      "p25": 29839,
+      "p50": 42399,
+      "p75": 166911,
+      "p90": 287999,
+      "p97_5": 332799,
+      "p99": 359167,
+      "p99_9": 359167,
+      "p99_99": 359167,
+      "p99_999": 359167
+    }
+  }
+}

@@ -69,8 +69,10 @@ services:
       start_period: 60s
       start_interval: 2s   # fast checks during start-up: healthy (and served) within seconds
       retries: 5
-    mem_limit: 512m
-    cpus: 1.0
+    # API_WORKERS (default 3, see api.Dockerfile) processes at ~95 MB each. 2 CPUs: one process at a 1-CPU
+    # ceiling was pinned at 100 % under 500 connections (measured 2026-12-04). Ceilings, not reservations.
+    mem_limit: 768m
+    cpus: 2.0
     stop_grace_period: 20s
     restart: unless-stopped
 

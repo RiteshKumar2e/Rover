@@ -14,7 +14,12 @@ COPY deployment-engine/ /srv/deployment-engine/
 RUN python -m compileall -q /srv/backend/app /srv/backend/migrations /srv/deployment-engine
 USER rover
 EXPOSE 8000
-# Migrations run inside the app at start-up, only when the database is behind (ROVER_MIGRATE_ON_START):
-# one process and one database connection instead of a separate `alembic upgrade head` on every start.
-ENV ROVER_MIGRATE_ON_START=1
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+# Migrations run once at start-up, only when the database is behind (ROVER_MIGRATE_ON_START), in
+# app.prestart, BEFORE the worker processes start, so several processes never migrate at once.
+#
+# API_WORKERS processes so request handling (JSON, Pydantic, middleware) can use both CPUs of the
+# container's 2-CPU ceiling; database waits no longer block a process (app/core/hrana_http.py releases the
+# GIL). 3, not 4: four processes importing the app at once on 2 CPUs missed uvicorn's 5 s start-up ping
+# (one was killed and restarted, 2026-12-04). Each process adds ~95 MB.
+ENV ROVER_MIGRATE_ON_START=1 API_WORKERS=3
+CMD ["sh", "-c", "python -m app.prestart && ROVER_STARTUP_DONE=1 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"$API_WORKERS\" --proxy-headers --forwarded-allow-ips='*'"]

@@ -128,6 +128,14 @@ class Connection:
 
 
 def connect(database, **kwargs):
+    # Remote Turso goes over HTTP with httpx (releases the GIL while waiting; see hrana_http.py).
+    # ROVER_DB_DRIVER=libsql switches back to the native driver for remote databases too.
+    import os
+
+    if database.startswith(("libsql://", "http://", "https://")) and os.environ.get("ROVER_DB_DRIVER") != "libsql":
+        from app.core import hrana_http
+
+        return hrana_http.Connection(database, kwargs.get("auth_token", ""))
     try:
         return Connection(libsql.connect(database, **kwargs))
     except _DRIVER_ERRORS as exc:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 import threading
 import time
@@ -11,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.api.routes import auth, contact, git, github, infrastructure, platform, projects, regions, services
 from app.core.config import get_settings
@@ -20,6 +22,39 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_EXEMPT = {"/api/github/webhook"}
 CHECK_TTL = 3.0  # seconds a health/status result is reused
+# Never shed these: Docker's health check and the public status page must keep answering under load.
+SHED_EXEMPT = {"/api/health", "/api/status"}
+
+
+class LoadShedMiddleware:
+    """Answer 503 at once when this process already has `limit` requests in flight.
+
+    Without a bound, requests beyond what Turso can serve (~150 queries/s from this machine, measured
+    2026-12-04) queued without limit: every request then waited past the client's timeout, memory grew,
+    and the backlog was still being worked through minutes after the clients gave up. Shedding the excess
+    keeps the requests that are accepted fast. Pure ASGI (no BaseHTTPMiddleware): one counter, no copies.
+    The event loop is single-threaded, so the counter needs no lock."""
+
+    def __init__(self, app, limit: int):
+        self.app = app
+        self.limit = limit
+        self.inflight = 0
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] in SHED_EXEMPT:
+            return await self.app(scope, receive, send)
+        if self.inflight >= self.limit:
+            body = b'{"detail":"Rover is busy. Please retry in a moment."}'
+            await send({"type": "http.response.start", "status": 503,
+                        "headers": [(b"content-type", b"application/json"), (b"retry-after", b"2"),
+                                    (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        self.inflight += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.inflight -= 1
 
 
 def _report_database_source() -> None:
@@ -48,20 +83,15 @@ def _report_database_source() -> None:
                     "Unset it and restart: PowerShell `Remove-Item Env:DATABASE_URL`, bash `unset DATABASE_URL`.")
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
+def run_startup_tasks(seed_in_background: bool) -> None:
+    """Apply pending migrations (when ROVER_MIGRATE_ON_START=1) and refresh seeded plans/regions.
+    With several API processes this runs ONCE, before they start (python -m app.prestart), so two
+    processes never migrate at the same time; the processes then skip it (ROVER_STARTUP_DONE=1)."""
     from app.services.quotas import seed_plans
 
-    import asyncio
     import os
 
     log = logging.getLogger("rover")
-    _report_database_source()
-    s = get_settings()
-    if s.trusted_repos.strip() and s.repository_policy != "allowlist":
-        log.info("TRUSTED_REPOS is set but REPOSITORY_POLICY=authorized, so it is not enforced: users can deploy "
-                 "public Git URLs and repositories their own GitHub App installation grants. "
-                 "Set REPOSITORY_POLICY=allowlist to restrict builds to TRUSTED_REPOS.")
     migrated = False
     try:
         from pathlib import Path
@@ -100,11 +130,26 @@ async def lifespan(_app: FastAPI):
         except Exception as exc:  # tables missing: migrations not applied yet
             log.warning("Plan seeding skipped (%s). Run `alembic upgrade head`.", exc)
 
-    if migrated or os.environ.get("ROVER_ENV") == "test":
+    if migrated or not seed_in_background or os.environ.get("ROVER_ENV") == "test":
         seed()  # fresh or changed schema: make sure plans/regions exist before serving
     else:
         # Plans and regions already exist; refreshing them is idempotent and must not delay start-up.
         asyncio.get_running_loop().run_in_executor(None, seed)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    import os
+
+    log = logging.getLogger("rover")
+    _report_database_source()
+    s = get_settings()
+    if s.trusted_repos.strip() and s.repository_policy != "allowlist":
+        log.info("TRUSTED_REPOS is set but REPOSITORY_POLICY=authorized, so it is not enforced: users can deploy "
+                 "public Git URLs and repositories their own GitHub App installation grants. "
+                 "Set REPOSITORY_POLICY=allowlist to restrict builds to TRUSTED_REPOS.")
+    if os.environ.get("ROVER_STARTUP_DONE") != "1":
+        run_startup_tasks(seed_in_background=True)
     yield
 
 
@@ -148,6 +193,15 @@ def create_app() -> FastAPI:
 
     for r in (auth.router, contact.router, regions.router, projects.router, services.router, platform.router, github.router, git.router, infrastructure.router):
         app.include_router(r)
+
+    # Added last, so it is the outermost layer: a shed request costs no other middleware work.
+    app.add_middleware(LoadShedMiddleware, limit=int(os.environ.get("ROVER_MAX_INFLIGHT", "150")))
+
+    @app.exception_handler(PoolTimeout)
+    async def db_busy(_request: Request, _exc: PoolTimeout):
+        # Every database connection stayed busy for ROVER_DB_POOL_TIMEOUT seconds: overloaded, not broken.
+        return JSONResponse({"detail": "Rover is busy. Please retry in a moment."}, status_code=503,
+                            headers={"Retry-After": "2"})
 
     # /api/health and /api/status are public and unauthenticated. Each check costs a Turso round trip and a
     # Redis ping, so the result is shared for CHECK_TTL seconds: a flood of anonymous requests turns into at

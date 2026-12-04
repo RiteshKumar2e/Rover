@@ -61,11 +61,13 @@ def make_engine(url: str, auth_token: str = "", autocommit: bool = False) -> Eng
     if remote:
         # Remote Turso: the server closes idle streams, so never reuse a pooled connection for long.
         kwargs["pool_recycle"] = 30
-        # Sync FastAPI routes run on AnyIO's 40-thread pool. SQLAlchemy's default (5 + 10 overflow) left 25 of
-        # those threads queueing for a connection while each held one for several ~200 ms round trips.
-        # Turso connections are HTTP streams, so matching the thread pool is cheap.
-        kwargs["pool_size"] = int(os.environ.get("ROVER_DB_POOL_SIZE", "20"))
-        kwargs["max_overflow"] = int(os.environ.get("ROVER_DB_MAX_OVERFLOW", "20"))
+        # Concurrent queries per process. Measured from inside the API container (2026-12-04): Turso
+        # throughput tops out at ~150 queries/s around 40 concurrent queries for the WHOLE machine; 120
+        # gave no more throughput and a 10 s p99. 15 per process x 3 API processes stays at that point.
+        # A request that cannot get a connection within 10 s gets a 503 (see main.py), not a 30 s hang.
+        kwargs["pool_size"] = int(os.environ.get("ROVER_DB_POOL_SIZE", "15"))
+        kwargs["max_overflow"] = int(os.environ.get("ROVER_DB_MAX_OVERFLOW", "0"))
+        kwargs["pool_timeout"] = float(os.environ.get("ROVER_DB_POOL_TIMEOUT", "10"))
     eng = create_engine(sa_url, **kwargs)
 
     if remote:
