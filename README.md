@@ -110,17 +110,46 @@ Then open **http://localhost:8080**. Full setup instructions follow below.
 
 ## 1. Architecture
 
+```mermaid
+flowchart LR
+    U([Browser]) -- "rover. / app. / api.riteshkr.xyz" --> CF1[Cloudflare Tunnel]
+    V([Visitors]) -- "&lt;service&gt;.riteshkr.xyz" --> CF2[Cloudflare Tunnel]
+
+    subgraph Laptop["Windows laptop · Docker Desktop (WSL2)"]
+        FE["frontend<br/>nginx: SPA + /api proxy"]
+        API["api<br/>FastAPI control plane"]
+        R[("redis<br/>build queue")]
+        W["worker<br/>deployment engine"]
+        D{{"Docker Engine<br/>BuildKit"}}
+        T["traefik<br/>gateway"]
+        S["service containers<br/>(hardened)"]
+    end
+
+    DB[("Turso (libSQL)<br/>all platform data")]
+
+    CF1 --> FE --> API
+    API --> DB
+    API -- enqueue --> R --> W
+    W --> DB
+    W --> D --> S
+    W -- routes --> T
+    CF2 --> T --> S
 ```
- Browser ──https──► Cloudflare Tunnel ─────────► frontend (nginx: SPA + /api proxy) ──► api (FastAPI)
-                    rover.riteshkr.xyz           frontend:8080                          │
-                    app. / api.riteshkr.xyz                                             │
-                                                                                         ├─► Turso (libSQL)  all data
-                                                                                         └─► Redis           build queue
-                                                                                                │
- Visitors ──https──► Cloudflare Tunnel ─────────► traefik (gateway) ──► service container   worker ◄┘
-                     <service>.riteshkr.xyz        Host-based routes      (hardened)          │  Docker Engine
-                                                                                               └─ BuildKit builds
-```
+
+The API and worker never talk to each other directly: the API enqueues a job in Redis, and the worker,
+the only component with Docker access, picks it up.
+
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| **Frontend** | React, TypeScript, Vite, served by unprivileged nginx 1.27 |
+| **API** | Python 3.12, FastAPI, SQLAlchemy, Alembic |
+| **Worker** | Python 3.12, ARQ on Redis 7, Docker Engine with BuildKit |
+| **Gateway** | Traefik v3 (file-provider routes written by the worker) |
+| **Data** | Turso (hosted libSQL) |
+| **Edge** | Cloudflare Tunnel (named tunnel for the domain, Quick Tunnels as fallback) |
+| **Monitoring** *(optional)* | Prometheus, Loki and Grafana via the `monitoring` Compose profile |
 
 ### Components
 
@@ -131,14 +160,17 @@ Then open **http://localhost:8080**. Full setup instructions follow below.
 | **worker** | Deployment engine: clones, detects, builds with BuildKit, starts containers, health-checks, routes, and collects logs and metrics. **The only component with Docker access** | Container |
 | **redis** | Build queue and worker heartbeats. Password-protected and bound to `127.0.0.1` | Container |
 | **traefik** | Gateway for deployed services. Routes by host name, only after a health check passes | Container |
-| **cloudflared** | Temporary public URL for the Rover app (optional `tunnel` profile) | Container |
+| **cloudflared** | Public access: a named tunnel for `riteshkr.xyz` (`compose.edge.yml`), or a temporary Quick Tunnel (`tunnel` profile) | Container |
 | **Turso** | System of record: users, workspaces, projects, services, deployments, events and env-var metadata | Hosted (free tier) |
 
 ### Deploy pipeline
 
-```
-Repository validation → Source checkout → Build detection → Isolated image build
-   → Image start → Health check → Gateway route → Public URL → Logs and status
+```mermaid
+flowchart LR
+    A[Validate repository] --> B[Checkout source] --> C[Detect build] --> D[Build image]
+    D --> E[Start container] --> F{Health check}
+    F -- pass --> G[Switch gateway route] --> H[Live at public URL]
+    F -- fail --> X[Stop deploy<br/>previous version keeps serving]
 ```
 
 Every step is recorded. If a step fails, the deploy stops with a clear reason and **the previous live
@@ -158,6 +190,7 @@ Further reading: [Architecture](docs/architecture.md) · [Security](docs/securit
 | **Turso account** | Free tier. Sign up with GitHub at [turso.tech](https://turso.tech); no card needed |
 | **Git and PowerShell 5.1+** | Included with Windows 11 / Git for Windows |
 | **GitHub account** *(optional)* | Needed for private repositories, auto-deploy on push and "Sign in with GitHub" |
+| **Python 3.12, uv and Node.js 22** *(development only)* | Only for running the API and UI outside Docker (see [Development](#15-development)) |
 
 No domain, credit card or paid cloud resources are required.
 
@@ -260,6 +293,23 @@ SERVICE_TUNNELS=true
 MAX_CONCURRENT_BUILDS=1
 ```
 
+### Optional settings
+
+Every setting is documented inline in [`backend/.env.example`](backend/.env.example). The ones most often changed:
+
+| Setting | Purpose |
+|---|---|
+| `APP_URL`, `API_URL`, `CORS_ORIGINS` | Public origin of the dashboard; used for e-mail links and OAuth redirects |
+| `COOKIE_SECURE`, `ENFORCE_HTTPS` | Set both to `true` when serving over HTTPS |
+| `PLATFORM_ADMINS` | E-mails that can see the **Infrastructure** and **Administration** pages |
+| `ALLOWED_GIT_HOSTS` | Git hosts that public URLs may point to (default: GitHub, GitLab, Bitbucket) |
+| `EMAIL_BACKEND`, `SMTP_*`, `EMAIL_FROM` | `console` prints verification and reset links to the API log; set SMTP for real e-mail |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | "Sign in with Google" |
+| `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
+| `ROVER_OCI_RUNTIME` | Sandboxed runtime for customer containers, e.g. `runsc` (gVisor) |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Named tunnel for the permanent domain (`compose.edge.yml`) |
+| `GRAFANA_ADMIN_PASSWORD` | Required by the `monitoring` profile |
+
 ---
 
 ## 6. GitHub integration and sign-in
@@ -312,7 +362,7 @@ Then open **http://localhost:8080**.
 | `scripts\stop-rover.ps1` | Stop the platform (data is preserved) |
 | `scripts\stop-rover.ps1 -IncludeApps` | Also stop deployed services and their tunnels |
 
-The **Infrastructure** page inside Rover shows the same live status: Turso latency and schema version,
+The **Infrastructure** page inside Rover (visible to `PLATFORM_ADMINS` only) shows the same live status: Turso latency and schema version,
 queue depth, worker, Docker engine, memory available to Docker, running containers, active builds and
 tunnel URL.
 
@@ -408,7 +458,7 @@ Because customer code runs on your laptop, access should be tightly restricted.
 
 | Setting | Effect |
 |---|---|
-| `REPOSITORY_POLICY=authorized` (default) | Users build public Git URLs and the GitHub repositories **their own** GitHub App installation grants. Checked live with GitHub at service creation and again before every clone. See [docs/GITHUB_INTEGRATION.md](docs/GITHUB_INTEGRATION.md) |
+| `REPOSITORY_POLICY=authorized` (default) | Users build public Git URLs and the GitHub repositories **their own** GitHub App installation grants. Checked live with GitHub at service creation and again before every clone. See [GitHub integration](#6-github-integration-and-sign-in) |
 | `REPOSITORY_POLICY=allowlist` + `TRUSTED_REPOS=owner,owner/repo` | Optional lockdown for self-hosting: builds are additionally limited to these owners/repositories (an empty list then allows nothing). It narrows access; it never grants access to a repository the user's installation cannot read |
 | `SIGNUP_ALLOWLIST=a@x.com,@team.org` | Only these e-mail addresses or domains can create accounts, whether by password, GitHub or Google |
 | `MAX_CONCURRENT_BUILDS=1` | One image build at a time; others wait in the queue |
@@ -508,7 +558,7 @@ docker compose --env-file backend\.env up -d redis worker traefik
 
 ### Test suite
 
-The backend suite creates and deletes a temporary database file and **never touches Turso**.
+The backend suite runs against a throwaway local libSQL file in a temp directory and **never touches Turso**.
 
 ```powershell
 # Backend and deployment engine
@@ -551,8 +601,23 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 │   └── monitoring/         Optional Prometheus / Loki / Grafana (profile "monitoring")
 ├── scripts/                start-rover.ps1, stop-rover.ps1, start-tunnel.ps1, check-rover.ps1
 ├── docs/                   Architecture, security, database, build configuration, regions
-└── docker-compose.yml      Platform definition
+├── docker-compose.yml      Platform definition
+└── compose.edge.yml        Named-tunnel overlay for the public domain
 ```
+
+### Further documentation
+
+| Document | Covers |
+|---|---|
+| [PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) | What Rover is and how the pieces fit together |
+| [PROJECT_LIFECYCLE.md](docs/PROJECT_LIFECYCLE.md) | Suspending, resuming and deleting a project |
+| [architecture.md](docs/architecture.md) | Control plane, build plane and runtime agent |
+| [security.md](docs/security.md) | What is hardened today and what public hosting would still require |
+| [database.md](docs/database.md) | Turso setup, the custom dialect, tests and moving data between databases |
+| [build-configuration.md](docs/build-configuration.md) | Build detection rules, monorepo folders and overrides |
+| [CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md) | Named Cloudflare Tunnel and DNS setup |
+| [regions.md](docs/regions.md) | Deployment regions and how one becomes deployable |
+| [launch-checklist.md](docs/launch-checklist.md) | Checks before inviting users |
 
 ---
 
