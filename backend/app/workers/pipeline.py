@@ -82,7 +82,9 @@ def network_name(slug: str) -> str:
 
 
 def engine() -> DockerEngine:
-    return DockerEngine(RUNNER)
+    s = get_settings()
+    return DockerEngine(RUNNER, builder=s.build_builder or None, builder_memory=s.build_memory,
+                        builder_cpus=s.build_cpus)
 
 
 def _attachments() -> list[str]:

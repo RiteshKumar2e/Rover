@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     build_timeout_seconds: int = Field(default=1800, alias="BUILD_TIMEOUT_SECONDS")
     # Builds run one at a time by default (a laptop has little CPU/RAM to spare).
     max_concurrent_builds: int = Field(default=1, ge=1, le=8, alias="MAX_CONCURRENT_BUILDS")
+    # Dedicated BuildKit builder with memory/CPU caps on a firewalled rvr network (see DockerEngine).
+    # Empty = the daemon's default builder (no limits; build steps can reach host services).
+    build_builder: str = Field(default="", alias="ROVER_BUILDER")
+    build_memory: str = Field(default="3g", pattern=r"^[0-9]+[kKmMgG]?$", alias="ROVER_BUILD_MEMORY")
+    build_cpus: float = Field(default=2.0, gt=0, le=64, alias="ROVER_BUILD_CPUS")
     # Built images kept per service (current + recent ones for rollbacks); older ones are removed after a deploy.
     image_retention: int = Field(default=3, ge=1, le=50, alias="IMAGE_RETENTION")
     # Days of runtime/build logs and metric samples kept in the database. 0 = keep forever (default): deleting

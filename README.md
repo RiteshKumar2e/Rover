@@ -316,6 +316,8 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | "Sign in with Google" |
 | `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
 | `ROVER_OCI_RUNTIME` | Sandboxed runtime for customer containers, e.g. `runsc` (gVisor) |
+| `ROVER_BUILDER` / `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` | Dedicated BuildKit builder (default `rover-builder` in compose) and its caps (`3g`, `2`); its network is behind the egress firewall |
+| `ROVER_IPTABLES` | `iptables-nft` (default) or `iptables-legacy` for the `egress-guard` service |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Named tunnel for the permanent domain (`compose.edge.yml`) |
 | `GRAFANA_ADMIN_PASSWORD` | Required by the `monitoring` profile |
 

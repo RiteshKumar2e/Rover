@@ -17,7 +17,10 @@
 # Docker's own rules, which already isolate customer networks from each other; without that exemption
 # the private-range DROP would cut Traefik and health checks off from the apps.
 #
-# Docker Desktop (Windows/macOS): rules live in its VM and are lost when Docker Desktop restarts:
+# The egress-guard service in docker-compose.yml runs this script on start and re-runs it whenever the rules
+# disappear (Docker or its VM restarted), so with the compose stack nothing has to be done by hand.
+#
+# Docker Desktop (Windows/macOS) by hand: rules live in its VM and are lost when Docker Desktop restarts:
 #   docker run --rm --privileged --net=host -v "$PWD/scripts:/s:ro" alpine:3 \
 #     sh -c "apk add -q iptables && IPTABLES=iptables-nft sh /s/harden-worker-host.sh"
 # Remove:  ... sh -c "apk add -q iptables && IPTABLES=iptables-nft sh /s/harden-worker-host.sh --remove"
@@ -40,6 +43,9 @@ fi
 
 $IPT -N ROVER-EGRESS 2>/dev/null || $IPT -F ROVER-EGRESS
 
+# Traefik joins every customer network; its Prometheus entrypoint (per-route traffic of all tenants)
+# must not be reachable from there. Prometheus scrapes it over the monitoring network, not an rvr bridge.
+$IPT -A ROVER-EGRESS -p tcp --dport "${TRAEFIK_METRICS_PORT:-8082}" -j REJECT --reject-with tcp-reset
 # Towards a customer bridge (same-network traffic, Traefik/worker -> app): Docker's rules decide.
 $IPT -A ROVER-EGRESS -o "$PREFIX" -j RETURN
 # Replies to connections that arrived through Traefik or the worker.
@@ -58,7 +64,7 @@ if command -v docker >/dev/null 2>&1; then
     bridge="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$net")"
     case "$bridge" in rvr*) continue ;; esac
     bridge="br-$(docker network inspect -f '{{.Id}}' "$net" | cut -c1-12)"
-    $IPT -I ROVER-EGRESS 1 -o "$bridge" -j RETURN
+    $IPT -I ROVER-EGRESS 2 -o "$bridge" -j RETURN  # after the metrics REJECT (rule 1)
     $IPT -C "$CHAIN" -i "$bridge" -j ROVER-EGRESS 2>/dev/null || $IPT -I "$CHAIN" 1 -i "$bridge" -j ROVER-EGRESS
     legacy=$((legacy + 1))
   done

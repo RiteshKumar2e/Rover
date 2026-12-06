@@ -262,3 +262,23 @@ def test_verified_domain_is_never_released(tenants):  # noqa: F811
         d.created_at, d.verified_at = utcnow() - timedelta(days=30), utcnow()
         db.commit()
     assert a["client"].post(f"/api/services/{sa}/domains", json={"hostname": "api.bob-company.com"}).status_code == 409
+
+
+def test_password_guessing_is_capped_per_account_across_ips(client, monkeypatch):
+    """S2: 20 attempts per account per 15 minutes, whatever the source IP; the right password is refused
+    once the cap is reached, other accounts are unaffected."""
+    from app.api.routes import auth as auth_routes
+    from tests.conftest import TEST_PASSWORD, register
+
+    register(client, "victim@example.com")
+    register(client, "bystander@example.com")
+    client.cookies.clear()
+    monkeypatch.setattr(auth_routes, "LOGIN_MAX_ATTEMPTS_PER_ACCOUNT", 3)
+    ips = iter(f"203.0.113.{i}" for i in range(1, 100))
+    monkeypatch.setattr(auth_routes, "client_ip", lambda request: next(ips))
+    monkeypatch.setattr("app.security.ratelimit.client_ip", lambda request: next(ips))
+    for _ in range(3):
+        assert client.post("/api/auth/login", json={"email": "victim@example.com", "password": "wrong-pass-1"}).status_code == 401
+    r = client.post("/api/auth/login", json={"email": "Victim@example.com", "password": TEST_PASSWORD})
+    assert r.status_code == 429
+    assert client.post("/api/auth/login", json={"email": "bystander@example.com", "password": TEST_PASSWORD}).status_code == 200

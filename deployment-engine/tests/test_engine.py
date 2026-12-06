@@ -219,3 +219,41 @@ def test_node_cache_dirs_are_owned_by_the_build_user():
     setup = next(line for line in df.splitlines() if line.startswith("RUN groupadd"))
     assert "chown -R rover:rover /home/rover/.cache" in setup
     assert df.index("chown -R rover:rover /home/rover/.cache") < df.index("--mount=type=cache")
+
+
+def test_builds_run_on_the_limited_builder_behind_the_egress_firewall():
+    """With a builder configured, builds go to a docker-container BuildKit capped in memory/CPU whose
+    network is an rvr bridge (so the host egress firewall covers RUN steps), and the image is loaded."""
+    from rover_engine.orchestration.docker_runtime import BUILD_NETWORK, bridge_name
+
+    class Fresh(FakeRunner):  # nothing exists yet: no builder, no network
+        def run(self, args, **kw):
+            self.calls.append(args)
+            missing = args[1:3] == ["buildx", "inspect"] or args[1:3] == ["network", "inspect"]
+            return CommandResult(1 if missing else 0, "")
+
+    runner = Fresh()
+    eng = DockerEngine(runner, builder="rover-builder", builder_memory="3g", builder_cpus=1.5)
+    eng.build_image("/ctx", "Dockerfile", "rover/api:1", on_line=print, build_env_file=None, timeout=60)
+    net = next(c for c in runner.calls if c[1:3] == ["network", "create"])
+    assert f"com.docker.network.bridge.name={bridge_name(BUILD_NETWORK)}" in net
+    create = next(c for c in runner.calls if c[1:3] == ["buildx", "create"])
+    opts = create[create.index("--driver-opt") + 1]
+    assert "docker-container" in create and f"network={BUILD_NETWORK}" in opts
+    assert "memory=3g" in opts and "memory-swap=3g" in opts and "cpu-quota=150000" in opts
+    build = runner.calls[-1]
+    assert build[1:5] == ["buildx", "build", "--builder", "rover-builder"] and "--load" in build
+
+    eng.prune_build_cache()
+    assert runner.calls[-1][1:5] == ["buildx", "prune", "--builder", "rover-builder"]
+
+
+def test_existing_builder_is_reused_and_default_builder_is_unchanged():
+    runner = FakeRunner()  # every inspect succeeds: the builder exists
+    DockerEngine(runner, builder="rover-builder").build_image("/ctx", "Dockerfile", "rover/api:1", on_line=print,
+                                                              build_env_file=None, timeout=60)
+    assert not any(c[1:3] == ["buildx", "create"] for c in runner.calls)
+    runner = FakeRunner()
+    DockerEngine(runner).build_image("/ctx", "Dockerfile", "rover/api:1", on_line=print, build_env_file=None,
+                                     timeout=60)
+    assert runner.calls == [runner.calls[0]] and runner.calls[0][1] == "build"

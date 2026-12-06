@@ -87,6 +87,10 @@ def _consume_email_token(db: Session, token: str, purpose: str) -> User:
 OTP_TTL = timedelta(minutes=10)
 OTP_RESEND_AFTER = timedelta(seconds=60)
 OTP_MAX_ATTEMPTS = 5  # wrong codes per user per 15 minutes; after that a new code is needed
+# Password attempts per account per 15 minutes, from any number of IPs (the per-IP limit alone lets a
+# botnet spread guesses for one account). Counted before the password check, so the right password
+# guessed late is refused too; generous enough that a real user never meets it.
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 20
 
 
 def _otp_hash(user: User, code: str, purpose: str = "verify_otp") -> str:
@@ -195,6 +199,9 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
 
 @router.post("/login", response_model=MeOut, dependencies=[Depends(limit_auth)])
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    if not hit(f"login:{body.email.lower()}", LOGIN_MAX_ATTEMPTS_PER_ACCOUNT, 900):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "Too many sign-in attempts for this account. Try again in 15 minutes.")
     user = db.scalar(select(User).where(User.email == body.email.lower(), User.deleted_at.is_(None)))
     ok = verify_password(user.password_hash if user else _dummy_hash(), body.password)
     if not user or not ok:

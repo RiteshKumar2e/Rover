@@ -76,6 +76,34 @@ services:
     stop_grace_period: 20s
     restart: unless-stopped
 
+  # Host egress firewall for customer containers and builds (scripts/harden-worker-host.sh). The rules live
+  # in the Docker host's kernel (on Docker Desktop: its VM) and vanish when it restarts; this container
+  # restarts with Docker and re-applies them, and again whenever they go missing.
+  egress-guard:
+    build:
+      context: scripts
+      dockerfile_inline: |
+        FROM docker:27-cli
+        RUN apk add --no-cache iptables
+        COPY harden-worker-host.sh /harden-worker-host.sh
+    container_name: rover-egress-guard
+    privileged: true
+    network_mode: host
+    environment:
+      IPTABLES: ${ROVER_IPTABLES:-iptables-nft}  # Docker Desktop and current distros: nft; else iptables-legacy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Applies on start, then re-applies only when the jump rule is gone (Docker restarted its firewall).
+    command:
+      - sh
+      - -c
+      - |
+        sh /harden-worker-host.sh || echo "egress rules FAILED"
+        while sleep 60; do
+          $$IPTABLES -C DOCKER-USER -i rvr+ -j ROVER-EGRESS 2>/dev/null || sh /harden-worker-host.sh || echo "egress rules FAILED"
+        done
+    restart: unless-stopped
+
   worker:
     build: { context: ., dockerfile: infrastructure/docker/worker.Dockerfile }
     container_name: rover-worker
@@ -88,6 +116,9 @@ services:
       ROVER_WORKER_CONTAINER: rover-worker
       DOCKER_BUILDKIT: "1"
       ROVER_DB_AUTOCOMMIT: "1"  # one statement per Turso request: no idle transactions during heavy builds
+      # Builds run in a dedicated BuildKit container capped at ROVER_BUILD_MEMORY / ROVER_BUILD_CPUS, on a
+      # firewalled rvr network (egress-guard). Set ROVER_BUILDER= (empty) to use the daemon's builder.
+      ROVER_BUILDER: ${ROVER_BUILDER-rover-builder}
     depends_on:
       redis: { condition: service_healthy }
     volumes:

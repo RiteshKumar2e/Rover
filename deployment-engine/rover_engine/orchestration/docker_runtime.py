@@ -57,19 +57,49 @@ def parse_stats(line: str) -> ContainerStats:
     return ContainerStats(cpu, _parse_size(mem_used), _parse_size(mem_lim), _parse_size(rx), _parse_size(tx))
 
 
+BUILD_NETWORK = "rover-build"
+
+
 class DockerEngine:
-    def __init__(self, runner: Runner, docker_bin: str = "docker"):
+    def __init__(self, runner: Runner, docker_bin: str = "docker", *, builder: str | None = None,
+                 builder_memory: str = "3g", builder_cpus: float = 2.0):
         self.runner = runner
         self.docker = docker_bin
+        # A dedicated BuildKit builder (docker-container driver) caps a build's memory and CPU, and its
+        # network is an rvr bridge, so the host egress firewall applies to RUN steps too. Without it,
+        # builds use the daemon's builder: no limits, and RUN steps can reach the host's services.
+        self.builder = builder
+        self.builder_memory = builder_memory
+        self.builder_cpus = builder_cpus
 
     # ---- build plane -------------------------------------------------------------
+    def ensure_builder(self) -> None:
+        """Create the limited builder if this CLI does not know it. Idempotent; buildx reuses the
+        builder's container (and its cache) when the worker's CLI config was lost on a restart."""
+        if not self.builder:
+            return
+        if self.runner.run([self.docker, "buildx", "inspect", self.builder], timeout=60, capture=True).returncode == 0:
+            return
+        self.ensure_network(BUILD_NETWORK, attach=[])
+        quota = int(self.builder_cpus * 100_000)
+        opts = (f"network={BUILD_NETWORK},memory={self.builder_memory},memory-swap={self.builder_memory},"
+                f"cpu-period=100000,cpu-quota={quota}")
+        res = self.runner.run([self.docker, "buildx", "create", "--name", self.builder, "--driver",
+                               "docker-container", "--driver-opt", opts], timeout=120, capture=True)
+        if res.returncode != 0 and "existing instance" not in res.output:
+            raise RuntimeError(f"Could not create build builder {self.builder}: {res.output}")
+
     def build_image(self, context_dir: str, dockerfile: str, image_ref: str, *, on_line: LineSink,
                     build_env_file: str | None, timeout: float, should_cancel=None,
                     build_args: dict[str, str] | None = None) -> None:
         if not _NAME_RE.match(image_ref.split("/")[-1].replace(":", "-")):
             raise ValueError("Invalid image reference")
-        args = [self.docker, "build", "--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref,
-                "--label", "rover.managed=true"]
+        if self.builder:
+            self.ensure_builder()
+            args = [self.docker, "buildx", "build", "--builder", self.builder, "--load"]
+        else:
+            args = [self.docker, "build"]
+        args += ["--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref, "--label", "rover.managed=true"]
         for k, v in (build_args or {}).items():
             args += ["--build-arg", f"{k}={v}"]
         if build_env_file:
@@ -151,8 +181,8 @@ class DockerEngine:
                                timeout=30, capture=True).returncode == 0
 
     def prune_build_cache(self, unused_for: str = "168h") -> None:
-        self.runner.run([self.docker, "builder", "prune", "-f", "--filter", f"until={unused_for}"],
-                        timeout=600, capture=True)
+        cmd = ["buildx", "prune", "--builder", self.builder] if self.builder else ["builder", "prune"]
+        self.runner.run([self.docker, *cmd, "-f", "--filter", f"until={unused_for}"], timeout=600, capture=True)
 
     def remove_container(self, name: str) -> None:
         self.runner.run([self.docker, "rm", "-f", name], timeout=60, capture=True)
