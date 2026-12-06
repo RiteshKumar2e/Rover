@@ -100,6 +100,14 @@ APPS: dict[str, dict[str, str]] = {
         "nuxt.config.ts": "export default defineNuxtConfig({ telemetry: false, devtools: { enabled: false } })\n",
         "app.vue": f"<template><div>{M} nuxt</div></template>\n",
     },
+    "nuxt-lock": {  # same app with a committed package-lock.json, as real Nuxt projects have
+        "package.json": pkg({"nuxt": "^3.15.0", "vue": "^3.5.13"}, {"build": "nuxt build", "start": "node .output/server/index.mjs"}),
+        "nuxt.config.ts": "export default defineNuxtConfig({ telemetry: false, devtools: { enabled: false } })
+",
+        "app.vue": f"<template><div>{M} nuxt</div></template>
+",
+        "@lock": "npm",
+    },
     "remix": {
         "package.json": pkg({"@remix-run/node": "^2.15.2", "@remix-run/react": "^2.15.2", "@remix-run/serve": "^2.15.2",
                              "isbot": "^5.1.17", "react": "^18.3.1", "react-dom": "^18.3.1"},

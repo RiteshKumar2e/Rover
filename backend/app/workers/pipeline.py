@@ -861,12 +861,13 @@ def _sweep_one(eng: DockerEngine, svc_id: str, org_id: str, dep_id: str) -> None
                                 .order_by(ServiceMetric.ts.desc()).limit(1))
         last_log = db.scalar(select(LogLine.ts).where(LogLine.service_id == svc_id, LogLine.stream == "runtime")
                              .order_by(LogLine.id.desc()).limit(1))
+        secrets = _env_for(db, svc_id)[1]  # mask secret env values the app prints, like build/deploy logs
     state = eng.inspect_state(name)
     running = bool(state and state.get("Running"))
     stats = eng.stats(name) if running else None
     healthy = http_health(name, port, health_path)[0] if running else False
 
-    sink = LogSink(svc_id, dep_id, "runtime")
+    sink = LogSink(svc_id, dep_id, "runtime", secrets)
     since = None
     if last_log is not None:
         since = (last_log if last_log.tzinfo else last_log.replace(tzinfo=utcnow().tzinfo)) + timedelta(milliseconds=1)

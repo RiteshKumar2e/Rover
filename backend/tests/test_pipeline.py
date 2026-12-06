@@ -52,6 +52,7 @@ class FakeDocker:
             self.container_running = True
             return CommandResult(0)
         if sub == "run":
+            self.container_running = True  # a freshly started container runs (stopping the old one must not leak)
             return CommandResult(0, "deadbeef")
         if sub == "inspect":
             running = self.container_running
@@ -121,7 +122,7 @@ def test_second_deploy_supersedes_and_retires_old_container(user, jobs, docker):
     assert f"rover-svc-api-server-{first[:8]}" in docker.removed
     old = f"rover-svc-api-server-{first[:8]}"
     stop_at = next(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "stop"] and c[-1] == old)
-    rm_at = next(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "rm"] and c[-1] == old)
+    rm_at = max(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "rm"] and c[-1] == old)
     assert stop_at < rm_at  # graceful SIGTERM first (audit F11), removal after
 
 
@@ -345,3 +346,22 @@ def test_deleting_a_service_removes_its_images_and_network(user, jobs, image_doc
     pipeline.lifecycle("delete_service", svc_id)
     assert image_docker.images == []
     assert any(c[:3] == ["docker", "network", "rm"] for c in image_docker.calls)
+
+
+def test_runtime_logs_mask_secret_env_values(user, jobs, docker, monkeypatch):
+    """Audit F13: an app that prints a secret env var must not have it stored in runtime logs."""
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+    real = docker.run
+
+    def logs_with_secret(args, **kw):
+        if args[:2] == ["docker", "logs"]:
+            (kw.get("on_line") or (lambda _l: None))("2026-01-01T00:00:01.000000000Z connecting to postgres://secret-value")
+            return CommandResult(0)
+        return real(args, **kw)
+    monkeypatch.setattr(docker, "run", logs_with_secret)
+    pipeline.runtime_sweep()
+    with SessionLocal() as db:
+        lines = [ln.message for ln in db.query(LogLine).filter_by(service_id=svc_id, stream="runtime")]
+    assert any("connecting to" in m for m in lines)
+    assert not any("postgres://secret-value" in m for m in lines)
