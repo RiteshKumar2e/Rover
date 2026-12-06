@@ -20,6 +20,7 @@ class FakeDocker:
         self.build_ok = build_ok
         self.container_running = container_running
         self.removed: list[str] = []
+        self.crash_on_run = False
 
     def run(self, args, *, on_line=None, capture=False, **kw):
         self.calls.append(list(args))
@@ -52,7 +53,8 @@ class FakeDocker:
             self.container_running = True
             return CommandResult(0)
         if sub == "run":
-            self.container_running = True  # a freshly started container runs (stopping the old one must not leak)
+            # A freshly started container runs (stopping the old one must not leak into it) unless it crashes.
+            self.container_running = not self.crash_on_run
             return CommandResult(0, "deadbeef")
         if sub == "inspect":
             running = self.container_running
@@ -153,7 +155,7 @@ def test_health_check_failure_fails_deploy(user, jobs, docker, monkeypatch):
 
 
 def test_crashing_container_fails_deploy(user, jobs, docker):
-    docker.container_running = False
+    docker.crash_on_run = True
     _, dep_id = _queued(user, jobs)
     assert pipeline.build_and_deploy(dep_id) == "failed"
     with SessionLocal() as db:
@@ -365,3 +367,28 @@ def test_runtime_logs_mask_secret_env_values(user, jobs, docker, monkeypatch):
         lines = [ln.message for ln in db.query(LogLine).filter_by(service_id=svc_id, stream="runtime")]
     assert any("connecting to" in m for m in lines)
     assert not any("postgres://secret-value" in m for m in lines)
+
+
+def test_retention_is_off_by_default_and_prunes_only_old_rows(user, jobs, docker, monkeypatch):
+    """Audit F15: logs/metrics grew forever; cleanup exists but deletes nothing unless the operator opts in."""
+    from datetime import timedelta
+
+    from app.models import ServiceMetric
+    from app.models.base import utcnow
+
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+    with SessionLocal() as db:
+        old = utcnow() - timedelta(days=30)
+        db.add(LogLine(service_id=svc_id, deployment_id=dep_id, stream="runtime", message="old", ts=old))
+        db.add(ServiceMetric(service_id=svc_id, ts=old))
+        db.add(ServiceMetric(service_id=svc_id, ts=utcnow()))
+        db.commit()
+    assert pipeline.prune_old_rows() == {"log_lines": 0, "service_metrics": 0}
+    monkeypatch.setattr(get_settings(), "log_retention_days", 14)
+    monkeypatch.setattr(get_settings(), "metrics_retention_days", 7)
+    assert pipeline.prune_old_rows() == {"log_lines": 1, "service_metrics": 1}
+    with SessionLocal() as db:
+        assert db.query(LogLine).filter_by(service_id=svc_id, message="old").count() == 0
+        assert db.query(LogLine).filter_by(service_id=svc_id).count() > 0  # recent build/deploy logs kept
+        assert db.query(ServiceMetric).filter_by(service_id=svc_id).count() == 1

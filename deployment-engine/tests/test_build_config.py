@@ -229,3 +229,14 @@ def test_java_build_failure_is_not_masked():
     text = render_dockerfile(BuildSpec(runtime="java", build_command="mvn package", start_command="java -jar x.jar"))
     run = next(line for line in text.splitlines() if "mvn package" in line)
     assert "mvn package && (" in run and "; true" not in run
+
+
+def test_pipenv_without_lockfile_does_not_use_deploy():
+    """Audit F14: `pipenv install --deploy` aborts when Pipfile.lock is missing."""
+    from rover_engine.runtimes.detect import DictRepo, detect
+
+    no_lock = detect(DictRepo({"Pipfile": "[packages]\nflask='*'\n", "app.py": "from flask import Flask\napp=Flask(__name__)"}))
+    assert "--skip-lock" in no_lock.build_command and "--deploy" not in no_lock.build_command
+    locked = detect(DictRepo({"Pipfile": "[packages]\nflask='*'\n", "Pipfile.lock": "{}",
+                              "app.py": "from flask import Flask\napp=Flask(__name__)"}))
+    assert "--deploy" in locked.build_command

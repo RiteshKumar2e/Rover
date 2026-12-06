@@ -116,7 +116,11 @@ def render_dockerfile(spec: BuildSpec) -> str:
             "# syntax=docker/dockerfile:1.7",
             f"FROM node:{node}-bookworm-slim",
             "WORKDIR /app",
-            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover && chown rover:rover /app",
+            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover && chown rover:rover /app"
+            # BuildKit creates missing parents of cache-mount targets as root; corepack then cannot write
+            # ~/.cache/node and pnpm/yarn pinned via "packageManager" fail with EACCES. Own them up front.
+            " && mkdir -p /home/rover/.cache /home/rover/.local/share /home/rover/.npm"
+            " && chown -R rover:rover /home/rover/.cache /home/rover/.local /home/rover/.npm",
             *_node_toolchain(spec),
             "COPY --chown=rover:rover . .",
             "USER rover",

@@ -210,3 +210,12 @@ def test_bun_projects_get_bun_installed():
     assert df.index("bun@1") < df.index("COPY --chown")  # cached layer before the source
     plain = render_dockerfile(BuildSpec(runtime="node", build_command="npm ci", start_command="npm start"))
     assert "bun@1" not in plain
+
+
+def test_node_cache_dirs_are_owned_by_the_build_user():
+    """Audit F16: root-owned ~/.cache (created by BuildKit for cache mounts) broke corepack-managed pnpm."""
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="pnpm install --frozen-lockfile",
+                                     start_command="pnpm start", package_manager="pnpm@9.15.0", cache_key="org1"))
+    setup = next(line for line in df.splitlines() if line.startswith("RUN groupadd"))
+    assert "chown -R rover:rover /home/rover/.cache" in setup
+    assert df.index("chown -R rover:rover /home/rover/.cache") < df.index("--mount=type=cache")

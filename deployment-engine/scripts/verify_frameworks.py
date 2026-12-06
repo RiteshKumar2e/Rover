@@ -15,6 +15,7 @@ internet access (base images, npm/PyPI). Not part of the unit suite. Cleans up i
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ from rover_engine.runtimes.detect import DirectoryRepo, detect, pinned_package_m
 from rover_engine.security.profile import HardeningProfile, ResourceLimits, assert_safe  # noqa: E402
 
 PORT = 10000
-NET = "rover-net-fwverify"
+NET = os.environ.get("FWVERIFY_NET", "rover-net-fwverify")
 M = "ROVER-FW-OK"  # marker every sample app prints
 
 
@@ -63,7 +64,7 @@ APPS: dict[str, dict[str, str]] = {
     "express-yarn": {"package.json": pkg({"express": "^4.21.2"}, {"start": "node server.js"}),
                      "server.js": EXPRESS_JS, "@lock": "yarn"},
     "express-bun": {"package.json": pkg({"express": "^4.21.2"}, {"start": "node server.js"}),
-                    "server.js": EXPRESS_JS, "bun.lock": "{}"},
+                    "server.js": EXPRESS_JS, "@lock": "bun"},
     "express-npm-lock": {"package.json": pkg({"express": "^4.21.2"}, {"start": "node server.js"}),
                          "server.js": EXPRESS_JS, "@lock": "npm"},
     "nestjs": {
@@ -100,13 +101,14 @@ APPS: dict[str, dict[str, str]] = {
         "nuxt.config.ts": "export default defineNuxtConfig({ telemetry: false, devtools: { enabled: false } })\n",
         "app.vue": f"<template><div>{M} nuxt</div></template>\n",
     },
-    "nuxt-lock": {  # same app with a committed package-lock.json, as real Nuxt projects have
-        "package.json": pkg({"nuxt": "^3.15.0", "vue": "^3.5.13"}, {"build": "nuxt build", "start": "node .output/server/index.mjs"}),
-        "nuxt.config.ts": "export default defineNuxtConfig({ telemetry: false, devtools: { enabled: false } })
-",
-        "app.vue": f"<template><div>{M} nuxt</div></template>
-",
-        "@lock": "npm",
+    # npm 10/11 cannot resolve Nuxt's dependency tree without a lockfile ("reading 'edgesOut'", even on the host),
+    # so Nuxt is verified the way many Nuxt projects ship: pnpm with a committed pnpm-lock.yaml.
+    "nuxt-pnpm": {
+        "package.json": pkg({"nuxt": "^3.17.0", "vue": "^3.5.13"}, {"build": "nuxt build", "start": "node .output/server/index.mjs"},
+                            packageManager="pnpm@9.15.0"),
+        "nuxt.config.ts": "export default defineNuxtConfig({ telemetry: false, devtools: { enabled: false } })\n",
+        "app.vue": f"<template><div>{M} nuxt</div></template>\n",
+        "@lock": "pnpm",
     },
     "remix": {
         "package.json": pkg({"@remix-run/node": "^2.15.2", "@remix-run/react": "^2.15.2", "@remix-run/serve": "^2.15.2",
@@ -167,6 +169,30 @@ APPS: dict[str, dict[str, str]] = {
         "Pipfile": "[[source]]\nurl='https://pypi.org/simple'\nverify_ssl=true\nname='pypi'\n[packages]\nflask='==3.1.0'\ngunicorn='==23.0.0'\n",
         "app.py": f"from flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef root():\n    return '{M} pipenv'\n",
     },
+    "pipenv-lock": {
+        "Pipfile": "[[source]]\nurl='https://pypi.org/simple'\nverify_ssl=true\nname='pypi'\n[packages]\nflask='==3.1.0'\ngunicorn='==23.0.0'\n",
+        "app.py": f"from flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef root():\n    return '{M} pipenv-lock'\n",
+        "@lock": "pipenv",
+    },
+    "spring-boot": {
+        "pom.xml": """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.4.1</version></parent>
+  <groupId>demo</groupId><artifactId>sbdemo</artifactId><version>1.0.0</version>
+  <properties><java.version>21</java.version></properties>
+  <dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies>
+  <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
+</project>
+""",
+        "src/main/java/demo/App.java": "package demo;\nimport org.springframework.boot.SpringApplication;\n"
+            "import org.springframework.boot.autoconfigure.SpringBootApplication;\n"
+            "import org.springframework.web.bind.annotation.*;\n"
+            f"@SpringBootApplication @RestController public class App {{\n"
+            f"  @GetMapping(\"/\") public String hi() {{ return \"{M} spring\"; }}\n"
+            "  public static void main(String[] a) { SpringApplication.run(App.class, a); }\n}\n",
+    },
 }
 # Compiled runtimes reuse the repository fixtures (deployment-engine/tests/fixtures).
 FIXTURE_APPS = {"go": "go", "java-maven": "java-maven", "java-gradle": "java-gradle", "rust": "rust"}
@@ -202,6 +228,10 @@ def write_app(name: str, dest: Path) -> None:
     elif lock == "yarn":
         r = sh([tool("npx"), "-y", "yarn@1.22.22", "install", "--ignore-scripts", "--no-progress"], cwd=str(dest), timeout=600)
         shutil.rmtree(dest / "node_modules", ignore_errors=True)
+    elif lock == "bun":
+        r = sh([tool("npx"), "-y", "bun@1", "install", "--lockfile-only"], cwd=str(dest), timeout=600)
+    elif lock == "pipenv":
+        r = sh([tool("uvx"), "--python", "3.12", "pipenv", "lock"], cwd=str(dest), timeout=900)
     elif lock == "uv":
         r = sh([tool("uv"), "lock"], cwd=str(dest), timeout=600)
     else:
@@ -281,7 +311,9 @@ def verify(name: str) -> dict:
                 time.sleep(1)
         res["startup_seconds"] = round(time.monotonic() - t0, 1)
         res["http_status"] = status
-        if status is None or status >= 500 or M not in body:
+        marker_ok = M in body or (name in FIXTURE_APPS and status == 200)  # repo fixtures answer "ok <name>"
+        res["body"] = body[:80]
+        if status is None or status >= 500 or not marker_ok:
             res["error"] = f"HTTP {status}; body: {body[:300]!r}; logs: " + sh(["docker", "logs", "--tail", "40", cname]).stdout[-1500:] \
                 + sh(["docker", "logs", "--tail", "40", cname]).stderr[-1500:]
             return res

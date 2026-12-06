@@ -270,7 +270,11 @@ def _python_deps(repo: RepoView) -> tuple[str, str, str, list[str]]:
     if repo.exists("requirements.txt"):
         return (repo.read_text("requirements.txt") or "").lower(), "pip install -r requirements.txt", "pip", ["requirements.txt"]
     if repo.exists("Pipfile"):
-        return ((repo.read_text("Pipfile") or "").lower(), "pip install pipenv && pipenv install --system --deploy",
+        # --deploy aborts without Pipfile.lock ("--system is intended to be used for Pipfile installation"):
+        # enforce the lock when there is one, otherwise install straight from the Pipfile.
+        install = ("pipenv install --system --deploy" if repo.exists("Pipfile.lock")
+                   else "pipenv install --system --skip-lock")
+        return ((repo.read_text("Pipfile") or "").lower(), f"pip install pipenv && {install}",
                 "pipenv", ["Pipfile"] + _present(repo, "Pipfile.lock"))
     if repo.exists("pyproject.toml"):
         raw = repo.read_text("pyproject.toml") or ""

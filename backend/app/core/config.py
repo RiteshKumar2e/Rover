@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     max_concurrent_builds: int = Field(default=1, ge=1, le=8, alias="MAX_CONCURRENT_BUILDS")
     # Built images kept per service (current + recent ones for rollbacks); older ones are removed after a deploy.
     image_retention: int = Field(default=3, ge=1, le=50, alias="IMAGE_RETENTION")
+    # Days of runtime/build logs and metric samples kept in the database. 0 = keep forever (default): deleting
+    # history is the operator's decision. Suggested: logs 14, metrics 7 (the dashboard shows at most 72 h).
+    log_retention_days: int = Field(default=0, ge=0, le=3650, alias="LOG_RETENTION_DAYS")
+    metrics_retention_days: int = Field(default=0, ge=0, le=3650, alias="METRICS_RETENTION_DAYS")
     # Seconds between writing a new route and stopping the previous container (Traefik reload time).
     route_switch_grace_seconds: float = Field(default=2.0, ge=0, le=30, alias="ROUTE_SWITCH_GRACE_SECONDS")
 

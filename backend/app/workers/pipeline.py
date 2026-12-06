@@ -967,3 +967,33 @@ def prune_build_cache() -> None:
         engine().prune_build_cache()
     except Exception:  # noqa: BLE001
         log.exception("build cache prune failed")
+
+
+def prune_old_rows() -> dict[str, int]:
+    """Delete log lines and metric samples older than LOG_RETENTION_DAYS / METRICS_RETENTION_DAYS (0 = keep).
+    Per service, so each DELETE uses the (service_id, ...) indexes instead of scanning the whole table."""
+    from sqlalchemy import delete
+
+    s = get_settings()
+    removed = {"log_lines": 0, "service_metrics": 0}
+    if not (s.log_retention_days or s.metrics_retention_days):
+        return removed
+    with SessionLocal() as db:
+        service_ids = list(db.scalars(select(Service.id).where(Service.region == s.region)))
+    for sid in service_ids:
+        try:
+            with SessionLocal() as db:
+                if s.log_retention_days:
+                    cutoff = utcnow() - timedelta(days=s.log_retention_days)
+                    removed["log_lines"] += db.execute(delete(LogLine).where(
+                        LogLine.service_id == sid, LogLine.ts < cutoff)).rowcount or 0
+                if s.metrics_retention_days:
+                    cutoff = utcnow() - timedelta(days=s.metrics_retention_days)
+                    removed["service_metrics"] += db.execute(delete(ServiceMetric).where(
+                        ServiceMetric.service_id == sid, ServiceMetric.ts < cutoff)).rowcount or 0
+                db.commit()
+        except Exception:  # noqa: BLE001 - one service must not stop the others
+            log.exception("retention cleanup failed for %s", sid)
+    if any(removed.values()):
+        log.info("retention cleanup removed %s", removed)
+    return removed
