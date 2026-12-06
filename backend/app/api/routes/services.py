@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -20,7 +22,7 @@ from app.models.base import utcnow
 from app.schemas.resources import (ApplySuggestionIn, DeployIn, EnvVarIn, EnvVarOut, ServiceConfigIn, ServiceCreate,
                                    ServicePatch)
 from app.security.crypto import decrypt, encrypt, new_token
-from app.security.sessions import SESSION_COOKIE, lookup_session
+from app.security.sessions import SESSION_COOKIE, lookup_session_user
 from app.services import deploys
 from app.services import project_lifecycle, repo_access
 from app.services import regions as regions_svc
@@ -403,6 +405,16 @@ def download_logs(service_id: str, stream: str = Query("runtime"), deployment_id
     return PlainTextResponse(body + "\n", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+WS_REAUTH_SECONDS = 15
+
+
+def _poll_lines(service_id: str, stream: str, deployment_id: str | None, after: int) -> list[dict]:
+    with SessionLocal() as db:
+        rows = db.scalars(_log_query(service_id, stream, deployment_id, after, None, None)
+                          .order_by(LogLine.id).limit(500)).all()
+        return [_line(r) for r in rows]
+
+
 @router.websocket("/services/{service_id}/logs/ws")
 async def logs_ws(websocket: WebSocket, service_id: str, stream: str = "runtime",
                   deployment_id: str | None = None, after_id: int = 0):
@@ -414,24 +426,36 @@ async def logs_ws(websocket: WebSocket, service_id: str, stream: str = "runtime"
     if stream not in STREAMS:
         await websocket.close(code=4422)
         return
-    with SessionLocal() as db:
-        sess = lookup_session(db, websocket.cookies.get(SESSION_COOKIE))
-        user = db.get(User, sess.user_id) if sess else None
-        try:
+    token = websocket.cookies.get(SESSION_COOKIE)
+
+    def authorized() -> bool:
+        """Session still valid (not revoked, expired or of a deleted user) and still a member of the org."""
+        with SessionLocal() as db:
+            user = lookup_session_user(db, token)
             if user is None:
-                raise HTTPException(401)
-            get_service(db, user, service_id)
-        except HTTPException:
-            await websocket.close(code=4401)
-            return
+                return False
+            try:
+                get_service(db, user, service_id)
+            except HTTPException:
+                return False
+            return True
+
+    # Turso round trips take ~200 ms: never run them on the event loop, or every open log tab stalls the API.
+    if not await run_in_threadpool(authorized):
+        await websocket.close(code=4401)
+        return
     await websocket.accept()
     last = after_id
+    checked = time.monotonic()
     try:
         while True:
-            with SessionLocal() as db:
-                rows = db.scalars(_log_query(service_id, stream, deployment_id, last, None, None)
-                                  .order_by(LogLine.id).limit(500)).all()
-                payload = [_line(r) for r in rows]
+            if time.monotonic() - checked >= WS_REAUTH_SECONDS:
+                # Logging out, losing org membership or deleting the service ends an open stream too.
+                if not await run_in_threadpool(authorized):
+                    await websocket.close(code=4401)
+                    return
+                checked = time.monotonic()
+            payload = await run_in_threadpool(_poll_lines, service_id, stream, deployment_id, last)
             if payload:
                 last = payload[-1]["id"]
                 await websocket.send_json({"type": "lines", "lines": payload}, mode="text")

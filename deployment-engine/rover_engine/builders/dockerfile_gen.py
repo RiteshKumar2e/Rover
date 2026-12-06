@@ -76,7 +76,15 @@ def _node_toolchain(spec: BuildSpec) -> list[str]:
         if not _PM_RE.fullmatch(spec.package_manager):
             raise BuildSpecError("Unsupported package manager pin")
         lines.append(f"RUN npm install -g --force --no-fund --no-audit {spec.package_manager}")
+    if _uses_bun(spec):
+        # The node image has no bun (corepack does not manage it); the npm package ships the official binary.
+        lines.append("RUN npm install -g --no-fund --no-audit bun@1")
     return lines
+
+
+def _uses_bun(spec: BuildSpec) -> bool:
+    return any(re.match(r"\s*bunx?(\s|$)", part) for cmd in (spec.build_command, spec.start_command)
+               for part in re.split(r"&&|;|\|\|", cmd or ""))
 
 
 def _node_caches(spec: BuildSpec, home: str, uid: int | None = None) -> str:

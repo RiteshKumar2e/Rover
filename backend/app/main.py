@@ -57,6 +57,72 @@ class LoadShedMiddleware:
             self.inflight -= 1
 
 
+# Request bodies: the API answers JSON of a few KB (env values are capped at 32 KB each). GitHub caps webhook
+# payloads at 25 MB. api.<domain> reaches uvicorn directly (no nginx client_max_body_size in front), so the
+# limit must live here; without it an anonymous client could make the API buffer ~100 MB per request.
+MAX_BODY_BYTES = int(os.environ.get("ROVER_MAX_BODY_BYTES", str(1024 * 1024)))
+BODY_LIMITS = {"/api/github/webhook": 25 * 1024 * 1024}
+
+
+class BodyLimitMiddleware:
+    """413 for bodies over the limit: up front from Content-Length, or while streaming (chunked uploads).
+    Pure ASGI, so the body is never buffered here."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    async def _reject(send) -> None:
+        body = b'{"detail":"Request body too large"}'
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+                                (b"connection", b"close")]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = BODY_LIMITS.get(scope["path"], MAX_BODY_BYTES)
+        declared = next((v for k, v in scope.get("headers", []) if k == b"content-length"), None)
+        if declared is not None:
+            try:
+                too_big = int(declared) > limit
+            except ValueError:
+                too_big = True
+            if too_big:
+                return await self._reject(send)
+        state = {"seen": 0, "started": False, "rejected": False}
+
+        async def limited_receive():
+            if state["rejected"]:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                state["seen"] += len(message.get("body", b""))
+                if state["seen"] > limit:
+                    # Answer now and tell the app the client went away, so it stops reading. Raising here
+                    # would be caught by FastAPI's body parser and turned into a misleading 400.
+                    state["rejected"] = True
+                    if not state["started"]:
+                        state["started"] = True
+                        await self._reject(send)
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def tracked_send(message):
+            if state["rejected"]:
+                return  # the 413 already went out
+            if message["type"] == "http.response.start":
+                state["started"] = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except Exception:
+            if not state["rejected"]:
+                raise
+
+
 def _report_database_source() -> None:
     """Say which database this process uses, and warn when the shell overrides backend/.env.
     Shell variables win over .env, so a stale DATABASE_URL or ROVER_DISABLE_DOTENV in a terminal
@@ -195,6 +261,7 @@ def create_app() -> FastAPI:
         app.include_router(r)
 
     # Added last, so it is the outermost layer: a shed request costs no other middleware work.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(LoadShedMiddleware, limit=int(os.environ.get("ROVER_MAX_INFLIGHT", "150")))
 
     @app.exception_handler(PoolTimeout)

@@ -74,6 +74,7 @@ def docker(monkeypatch):
     monkeypatch.setattr(pipeline, "RUNNER", fake)
     monkeypatch.setattr(pipeline, "http_health", lambda host, port, path: (True, "HTTP 200"))
     monkeypatch.setattr(get_settings(), "health_check_timeout_seconds", 3)
+    monkeypatch.setattr(get_settings(), "route_switch_grace_seconds", 0)
     return fake
 
 
@@ -118,6 +119,10 @@ def test_second_deploy_supersedes_and_retires_old_container(user, jobs, docker):
         assert db.get(Deployment, first).status == "superseded"
         assert db.get(Service, svc_id).current_deployment_id == second
     assert f"rover-svc-api-server-{first[:8]}" in docker.removed
+    old = f"rover-svc-api-server-{first[:8]}"
+    stop_at = next(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "stop"] and c[-1] == old)
+    rm_at = next(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "rm"] and c[-1] == old)
+    assert stop_at < rm_at  # graceful SIGTERM first (audit F11), removal after
 
 
 def test_build_failure_keeps_previous_version_live(user, jobs, docker):
@@ -277,3 +282,66 @@ def test_wrong_root_directory_explains_itself(user, jobs, docker):
     assert pipeline.build_and_deploy(dep_id) == "failed"
     with SessionLocal() as db:
         assert "Clear Root directory" in db.get(Deployment, dep_id).error_message
+
+
+# ---- disk hygiene (audit F3) ---------------------------------------------------------------------------
+class ImageDocker(FakeDocker):
+    """FakeDocker that also tracks built images, like `docker images` (newest first) and `docker rmi`."""
+
+    def __init__(self):
+        super().__init__()
+        self.images: list[str] = []
+
+    def run(self, args, **kw):
+        if args[:2] == ["docker", "build"]:
+            self.images.insert(0, args[args.index("-t") + 1])
+        if args[:2] == ["docker", "images"]:
+            self.calls.append(list(args))
+            return CommandResult(0, "\n".join(i for i in self.images if i.startswith(args[-1] + ":")))
+        if args[:2] == ["docker", "rmi"]:
+            self.calls.append(list(args))
+            self.images.remove(args[-1])
+            return CommandResult(0)
+        if args[:3] == ["docker", "image", "inspect"]:
+            self.calls.append(list(args))
+            return CommandResult(0 if args[-1] in self.images else 1, "")
+        return super().run(args, **kw)
+
+
+@pytest.fixture
+def image_docker(docker, monkeypatch):
+    fake = ImageDocker()
+    monkeypatch.setattr(pipeline, "RUNNER", fake)
+    monkeypatch.setattr(get_settings(), "image_retention", 2)
+    return fake
+
+
+def test_old_images_are_removed_after_a_deploy_keeping_the_newest(user, jobs, image_docker):
+    svc_id, first = _queued(user, jobs)
+    deps = [first]
+    assert pipeline.build_and_deploy(first) == "live"
+    for _ in range(3):
+        deps.append(_deploy_again(user, svc_id))
+        assert pipeline.build_and_deploy(deps[-1]) == "live"
+    assert image_docker.images == [f"rover/api-server:{d[:12]}" for d in reversed(deps[-2:])]
+
+
+def test_rollback_to_a_removed_image_fails_with_a_clear_reason(user, jobs, image_docker):
+    svc_id, first = _queued(user, jobs)
+    pipeline.build_and_deploy(first)
+    for _ in range(2):
+        pipeline.build_and_deploy(_deploy_again(user, svc_id))
+    rb = user["client"].post(f"/api/deploys/{first}/rollback").json()
+    assert pipeline.build_and_deploy(rb["id"]) == "failed"
+    with SessionLocal() as db:
+        assert "no longer on this worker" in db.get(Deployment, rb["id"]).error_message
+        assert db.get(Service, svc_id).status == "live"  # the current version keeps serving
+
+
+def test_deleting_a_service_removes_its_images_and_network(user, jobs, image_docker):
+    svc_id, first = _queued(user, jobs)
+    pipeline.build_and_deploy(first)
+    user["client"].delete(f"/api/services/{svc_id}")
+    pipeline.lifecycle("delete_service", svc_id)
+    assert image_docker.images == []
+    assert any(c[:3] == ["docker", "network", "rm"] for c in image_docker.calls)

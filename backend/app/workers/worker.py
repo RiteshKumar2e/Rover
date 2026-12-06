@@ -80,6 +80,11 @@ async def reconcile(ctx) -> None:
     await asyncio.to_thread(pipeline.refresh_tunnels)
 
 
+async def housekeeping(ctx) -> None:
+    """BuildKit cache unused for a week is removed (it grew to 12 GB on the dev laptop)."""
+    await asyncio.to_thread(pipeline.prune_build_cache)
+
+
 class WorkerSettings:
     functions = [build_and_deploy, stop_service, start_service, restart_service, delete_service, sync_routes,
                  project_service_operation]
@@ -87,6 +92,7 @@ class WorkerSettings:
         cron(runtime_sweep, second={0, 30}, run_at_startup=False, unique=True),
         cron(reconcile, minute=set(range(0, 60, 10)), unique=True),
         cron(heartbeat, second={5, 35}, unique=False),
+        cron(housekeeping, minute={17}, unique=True),
     ]
     on_startup = on_startup
     queue_name = queue_name(get_settings().region)  # this host only takes its own region's jobs

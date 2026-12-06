@@ -120,3 +120,31 @@ def test_health_of_stopped_runtime_is_unhealthy_without_a_probe(rt):
     h = a.get_runtime_health("web-1", "http://127.0.0.1:9/never")
     assert h.healthy is False and "code 1" in h.detail
     assert a.get_runtime_resources("web-1") is None  # not measured is reported as such
+
+
+def test_health_probe_does_not_follow_redirects():
+    """Audit F5: a 302 to an internal address must not make the worker request that address."""
+    import http.server
+    import threading
+
+    from rover_engine.runtime.docker_adapter import probe_http
+
+    hits = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(302 if self.path == "/health" else 200)
+            self.send_header("Location", f"http://127.0.0.1:{srv.server_port}/internal")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        ok, detail = probe_http(f"http://127.0.0.1:{srv.server_port}/health")
+    finally:
+        srv.shutdown()
+    assert (ok, detail) == (True, "HTTP 302") and hits == ["/health"]

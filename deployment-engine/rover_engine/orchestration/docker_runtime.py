@@ -5,6 +5,7 @@ imports it and never has access to the Docker socket.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,14 @@ _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,127}$")
 
 def container_name(service_slug: str) -> str:
     return f"rover-svc-{service_slug}"
+
+
+BRIDGE_PREFIX = "rvr"
+
+
+def bridge_name(network: str) -> str:
+    """Host interface name for a customer network: ``rvr`` + 12 hex chars (Linux limit is 15)."""
+    return BRIDGE_PREFIX + hashlib.sha1(network.encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 @dataclass
@@ -74,10 +83,15 @@ class DockerEngine:
     # ---- runtime plane -----------------------------------------------------------
     def ensure_network(self, network: str, attach: list[str]) -> None:
         """One bridge network per service isolates tenants from each other. Only the proxy
-        (and the health-checking worker) are attached; control-plane networks never are."""
+        (and the health-checking worker) are attached; control-plane networks never are.
+
+        The Linux bridge is named ``rvr<hash>`` (see ``bridge_name``) so one host firewall rule matching
+        ``-i rvr+`` covers every customer network, including ones created after the rule was installed
+        (scripts/harden-worker-host.sh)."""
         res = self.runner.run([self.docker, "network", "inspect", network], timeout=30, capture=True)
         if res.returncode != 0:
             created = self.runner.run([self.docker, "network", "create", "--driver", "bridge",
+                                       "-o", f"com.docker.network.bridge.name={bridge_name(network)}",
                                        "--label", "rover.managed=true", network], timeout=30, capture=True)
             if created.returncode != 0 and "already exists" not in created.output:
                 raise RuntimeError(f"Could not create network {network}: {created.output}")
@@ -119,6 +133,26 @@ class DockerEngine:
                 os.remove(env_path)
             except OSError:
                 pass
+
+    def list_images(self, repository: str) -> list[str]:
+        """Rover-built tags of one repository (e.g. rover/api), newest first."""
+        res = self.runner.run([self.docker, "images", "--filter", "label=rover.managed=true",
+                               "--format", "{{.Repository}}:{{.Tag}}", repository], timeout=30, capture=True)
+        if res.returncode != 0:
+            return []
+        return [ln.strip() for ln in res.output.splitlines() if ln.strip() and not ln.strip().endswith(":<none>")]
+
+    def remove_image(self, image_ref: str) -> bool:
+        """``docker rmi`` without -f: Docker refuses to remove an image a container still uses."""
+        return self.runner.run([self.docker, "rmi", image_ref], timeout=120, capture=True).returncode == 0
+
+    def image_exists(self, image_ref: str) -> bool:
+        return self.runner.run([self.docker, "image", "inspect", "--format", "{{.Id}}", image_ref],
+                               timeout=30, capture=True).returncode == 0
+
+    def prune_build_cache(self, unused_for: str = "168h") -> None:
+        self.runner.run([self.docker, "builder", "prune", "-f", "--filter", f"until={unused_for}"],
+                        timeout=600, capture=True)
 
     def remove_container(self, name: str) -> None:
         self.runner.run([self.docker, "rm", "-f", name], timeout=60, capture=True)

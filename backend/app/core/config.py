@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     build_timeout_seconds: int = Field(default=1800, alias="BUILD_TIMEOUT_SECONDS")
     # Builds run one at a time by default (a laptop has little CPU/RAM to spare).
     max_concurrent_builds: int = Field(default=1, ge=1, le=8, alias="MAX_CONCURRENT_BUILDS")
+    # Built images kept per service (current + recent ones for rollbacks); older ones are removed after a deploy.
+    image_retention: int = Field(default=3, ge=1, le=50, alias="IMAGE_RETENTION")
+    # Seconds between writing a new route and stopping the previous container (Traefik reload time).
+    route_switch_grace_seconds: float = Field(default=2.0, ge=0, le=30, alias="ROUTE_SWITCH_GRACE_SECONDS")
 
     # ---- Private beta controls (comma-separated; empty = no restriction) ----------------------------
     # Who may create an account: full emails or "@domain". Applies to password and GitHub/Google sign-up.

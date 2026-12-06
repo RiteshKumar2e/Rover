@@ -12,8 +12,6 @@ import shutil
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import timedelta
 from pathlib import Path
 
@@ -36,6 +34,7 @@ from rover_engine.orchestration.docker_runtime import DockerEngine
 from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, Runner, SubprocessRunner
 from rover_engine.routing.traefik import dynamic_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
+from rover_engine.runtime.docker_adapter import probe_http
 from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime, pinned_package_manager
 from rover_engine.runtimes.resolve import resolve
 from rover_engine.security.profile import HardeningProfile, ResourceLimits
@@ -127,14 +126,7 @@ def write_route(svc_slug: str, hostnames: list[str], upstream: str | None) -> No
 
 
 def http_health(host: str, port: int, path: str) -> tuple[bool, str]:
-    url = f"http://{host}:{port}{path}"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "rover-health"}), timeout=5) as r:
-            return r.status < 500, f"HTTP {r.status}"
-    except urllib.error.HTTPError as e:
-        return e.code < 500, f"HTTP {e.code}"
-    except Exception as e:  # connection refused while booting, etc.
-        return False, type(e).__name__
+    return probe_http(f"http://{host}:{port}{path}")  # never follows redirects (see probe_http)
 
 
 def _set_job(job_id: str | None, **fields) -> None:
@@ -251,6 +243,9 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         if is_rollback:
             with SessionLocal() as db:
                 image_ref = db.get(Deployment, deployment_id).image_ref
+            if not image_ref or not eng.image_exists(image_ref):
+                raise RuntimeError(f"The image of that deployment ({image_ref}) is no longer on this worker (only the "
+                                   f"newest {s.image_retention} images per service are kept). Redeploy its commit instead.")
             deploy_log.step(f"Rollback: reusing image {image_ref}; no build needed")
         else:
             repo = snapshot.get("repo") or {}
@@ -443,8 +438,13 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             db.commit()
             old_container = previous.container_id if previous else None
         if old_container and old_container != new_container:
+            # Let Traefik load the new route (file provider, ~1 s) before the old app stops, then stop it with
+            # SIGTERM so requests it is serving can finish; only then remove it.
+            time.sleep(s.route_switch_grace_seconds)
+            eng.stop_container(old_container)
             eng.remove_container(old_container)
             deploy_log.step(f"Retired previous container {old_container}")
+        prune_images(eng, slug, keep={image_ref})
         url = ensure_tunnel(slug, svc_id, deploy_log)
         if url:
             deploy_log.step(f"Public URL (temporary Cloudflare Quick Tunnel; changes if the tunnel restarts): {url}")
@@ -673,6 +673,7 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             write_route(svc.slug.split("-deleted-")[0], [], None)
             remove_tunnel(svc.slug.split("-deleted-")[0], svc.id)
             eng.remove_network(network_name(svc.slug.split("-deleted-")[0]), _attachments())
+            prune_images(eng, svc.slug.split("-deleted-")[0], keep=set(), retain=0)
         db.commit()
         sink.flush()
     _set_job(job_id, status="succeeded" if ok else "failed", finished_at=utcnow())
@@ -932,3 +933,36 @@ def reconcile_deleted() -> None:
     for svc, container in rows:
         if container and eng.inspect_state(container) is not None:
             eng.remove_container(container)
+            slug = svc.slug.split("-deleted-")[0]
+            write_route(slug, [], None)
+            eng.remove_network(network_name(slug), _attachments())
+            prune_images(eng, slug, keep=set(), retain=0)
+
+
+def image_repository(slug: str) -> str:
+    return f"{get_settings().image_prefix}/{slug}"
+
+
+def prune_images(eng: DockerEngine, slug: str, keep: set[str], retain: int | None = None) -> list[str]:
+    """Keep the newest ``IMAGE_RETENTION`` images of a service (plus ``keep``) and remove the rest, so a
+    laptop or worker disk does not fill up with one image per deploy. Never raises: cleanup must not
+    change a deploy's outcome. Images still used by a container are refused by Docker and stay."""
+    retain = get_settings().image_retention if retain is None else retain
+    removed: list[str] = []
+    try:
+        tags = eng.list_images(image_repository(slug))
+        for ref in tags[retain:]:
+            if ref not in keep and eng.remove_image(ref):
+                removed.append(ref)
+    except Exception:  # noqa: BLE001
+        log.exception("image cleanup failed for %s", slug)
+    if removed:
+        log.info("removed %d old image(s) of %s", len(removed), slug)
+    return removed
+
+
+def prune_build_cache() -> None:
+    try:
+        engine().prune_build_cache()
+    except Exception:  # noqa: BLE001
+        log.exception("build cache prune failed")

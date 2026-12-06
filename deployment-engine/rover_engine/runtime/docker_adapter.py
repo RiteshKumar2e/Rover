@@ -18,6 +18,28 @@ from rover_engine.security.profile import HardeningProfile
 from rover_engine.security.profile import ResourceLimits as DockerLimits
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Health probes never follow redirects: a customer app could otherwise point the worker (which sits on
+    the control-plane network) at internal addresses and read the outcome from its deploy log."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
+_PROBE = urllib.request.build_opener(_NoRedirect)
+
+
+def probe_http(url: str, timeout: float = 5) -> tuple[bool, str]:
+    """One HTTP GET; healthy = any answer below 500 (a 3xx proves the app is serving)."""
+    try:
+        with _PROBE.open(urllib.request.Request(url, headers={"User-Agent": "rover-health"}), timeout=timeout) as r:
+            return r.status < 500, f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return e.code < 500, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 - refused while booting, timeout, DNS
+        return False, type(e).__name__
+
+
 def state_from_docker(runtime_id: str, data: dict | None) -> RuntimeState:
     """Map ``docker inspect .State`` to the neutral RuntimeState."""
     if data is None:
@@ -127,14 +149,7 @@ class DockerRuntimeAdapter:
             return RuntimeHealth(False, state.detail or f"not running ({state.status.value})")
         if not health_url:
             return RuntimeHealth(True, "running (no HTTP health check configured)")
-        try:
-            with urllib.request.urlopen(urllib.request.Request(health_url, headers={"User-Agent": "rover-health"}),
-                                        timeout=5) as r:
-                return RuntimeHealth(r.status < 500, f"HTTP {r.status}")
-        except urllib.error.HTTPError as e:
-            return RuntimeHealth(e.code < 500, f"HTTP {e.code}")
-        except Exception as e:  # noqa: BLE001 - refused while booting, timeout, DNS
-            return RuntimeHealth(False, type(e).__name__)
+        return RuntimeHealth(*probe_http(health_url))
 
     def get_runtime_resources(self, runtime_id: str) -> RuntimeResources | None:
         st = self.engine.stats(runtime_id)

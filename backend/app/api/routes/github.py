@@ -12,6 +12,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,10 +20,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user, membership
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.models import GitHubInstallation, OrganizationMember, RepositoryConnection, Service, User
+from app.models import Deployment, GitHubInstallation, OrganizationMember, RepositoryConnection, Service, User
 from app.models.base import utcnow
 from app.services import deploys
 from app.services import github as gh
+from app.services import state_machine as sm
 from app.services.audit import audit, notify
 from app.services.repo_access import http_error
 
@@ -315,6 +317,14 @@ def _installation_event(db: Session, event: str, payload: dict) -> dict:
     return {"handled": action}
 
 
+def _already_deploying(db: Session, svc: Service, sha: str) -> bool:
+    if len(sha) != 40:
+        return False
+    rows = db.scalars(select(Deployment).where(Deployment.service_id == svc.id, Deployment.commit_sha == sha,
+                                               Deployment.status.in_((*sm.IN_PROGRESS, sm.LIVE)))).all()
+    return any(d.status in sm.IN_PROGRESS or d.id == svc.current_deployment_id for d in rows)
+
+
 @router.post("/github/webhook", status_code=202)
 async def webhook(request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     body = await request.body()
@@ -327,6 +337,12 @@ async def webhook(request: Request, background: BackgroundTasks, db: Session = D
         raise HTTPException(400, "Invalid JSON") from exc
     if event == "ping":
         return {"ok": True}
+    # Everything below talks to Turso (~200 ms per round trip) and Redis with blocking clients: run it in the
+    # threadpool so a burst of pushes never stalls the event loop that serves every other request.
+    return await run_in_threadpool(_handle_event, db, background, event, payload)
+
+
+def _handle_event(db: Session, background: BackgroundTasks, event: str, payload: dict) -> dict:
     if event in ("installation", "installation_repositories"):
         return _installation_event(db, event, payload)
     if event != "push":
@@ -356,6 +372,11 @@ async def webhook(request: Request, background: BackgroundTasks, db: Session = D
         background.add_task(inspection.refresh_suggestions, manual, inst_row.installation_id, full_name, after)
     started = []
     for svc in [s for s in services if s.auto_deploy]:
+        if _already_deploying(db, svc, after):
+            # GitHub redelivers events it thinks timed out, and a captured signed payload can be replayed:
+            # never start a second build of a commit that is already building or already live.
+            log.info("push %s for %s ignored: commit already in progress or live", after[:12], svc.id)
+            continue
         try:
             dep = deploys.create_deployment(db, svc, trigger="git_push", actor_id=None, commit_sha=after,
                                             commit_message=message)

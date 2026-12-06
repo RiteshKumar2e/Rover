@@ -31,6 +31,10 @@ class HardeningProfile:
     def run_args(self) -> list[str]:
         lim = self.limits
         args = [
+            # A tiny init (tini) as PID 1: forwards SIGTERM to the app and reaps zombies. Without it `npm start`
+            # / `sh -c` as PID 1 ignored SIGTERM, so every stop waited 10 s and ended in SIGKILL (measured:
+            # 12.5 s, exit 137 -> 1.6 s, exit 143), dropping in-flight requests on every redeploy.
+            "--init",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             f"--memory={lim.memory_mb}m",

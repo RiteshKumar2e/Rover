@@ -1,6 +1,8 @@
 """Domains, usage & billing, plans (incl. admin edits) and notifications."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -38,14 +40,29 @@ def service_domains(service_id: str, user: User = Depends(current_user), db: Ses
     return [domain_dict(d) for d in rows]
 
 
+UNVERIFIED_CLAIM_TTL = timedelta(hours=24)
+
+
 @router.post("/services/{service_id}/domains", status_code=201)
 def add_domain(service_id: str, body: DomainIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     svc = get_service(db, user, service_id)
     base = get_settings().deployment_base_domain.lower()
     if body.hostname == base or body.hostname.endswith("." + base):
         raise HTTPException(422, "Subdomains of the platform domain are assigned automatically")
-    if db.scalar(select(Domain.id).where(Domain.hostname == body.hostname)):
-        raise HTTPException(409, "This domain is already in use")
+    existing = db.scalar(select(Domain).where(Domain.hostname == body.hostname))
+    if existing is not None:
+        created = existing.created_at if existing.created_at.tzinfo else existing.created_at.replace(tzinfo=utcnow().tzinfo)
+        stale_claim = (existing.kind == "custom" and existing.verified_at is None
+                       and existing.organization_id != svc.organization_id
+                       and utcnow() - created > UNVERIFIED_CLAIM_TTL)
+        if not stale_claim:
+            raise HTTPException(409, "This domain is already in use")
+        # Someone else added this name but never proved they own it (DNS TXT). An unverified claim must not
+        # block the real owner forever; it never routed traffic, so releasing it changes nothing live.
+        audit(db, "domain.claim_released", org_id=existing.organization_id, target_type="domain",
+              target_id=existing.id, hostname=existing.hostname, reason="unverified claim expired")
+        db.delete(existing)
+        db.flush()
     try:
         check_can_create(db, svc.organization_id, "custom_domains")
     except QuotaExceeded as exc:

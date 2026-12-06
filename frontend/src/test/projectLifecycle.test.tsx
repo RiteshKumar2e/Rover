@@ -38,7 +38,8 @@ describe('project danger zone', () => {
       },
     })
     renderRoute('/dashboard/projects/p1')
-    await userEvent.click(await screen.findByRole('button', { name: 'Suspend project' }))
+    // The project page is lazy-loaded; under a full parallel suite on a laptop that can exceed the global 8 s.
+    await userEvent.click(await screen.findByRole('button', { name: 'Suspend project' }, { timeout: 20000 }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('2 running services will be stopped:')).toBeInTheDocument()
     expect(within(dialog).getByText(/1 service is not running/)).toBeInTheDocument()

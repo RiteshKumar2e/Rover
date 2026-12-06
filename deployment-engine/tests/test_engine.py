@@ -176,3 +176,37 @@ def test_parse_stats():
     s = parse_stats(json.dumps({"CPUPerc": "12.5%", "MemUsage": "100MiB / 512MiB", "NetIO": "1.5kB / 2MB"}))
     assert s.cpu_percent == 12.5 and s.memory_bytes == 100 * 1024**2 and s.memory_limit_bytes == 512 * 1024**2
     assert s.net_rx_bytes == 1500 and s.net_tx_bytes == 2_000_000
+
+
+def test_customer_networks_get_rvr_bridge_names_for_the_egress_firewall():
+    """scripts/harden-worker-host.sh matches -i rvr+; every new customer network must use that prefix."""
+    from rover_engine.orchestration.docker_runtime import bridge_name
+
+    class Missing(FakeRunner):
+        def run(self, args, **kw):
+            self.calls.append(args)
+            return CommandResult(1 if args[2] == "inspect" else 0, "")
+
+    runner = Missing()
+    DockerEngine(runner).ensure_network("rover-net-some-very-long-service-slug-name", [])
+    create = next(c for c in runner.calls if c[2] == "create")
+    opt = create[create.index("-o") + 1]
+    name = opt.split("=", 1)[1]
+    assert opt.startswith("com.docker.network.bridge.name=rvr")
+    assert len(name) <= 15 and name == bridge_name("rover-net-some-very-long-service-slug-name")
+    assert bridge_name("rover-net-a") != bridge_name("rover-net-b")
+
+
+def test_containers_run_with_an_init_process_for_graceful_shutdown():
+    """Audit F11: without --init, `npm start` as PID 1 ignored SIGTERM and every stop ended in SIGKILL."""
+    assert "--init" in HardeningProfile().run_args()
+
+
+def test_bun_projects_get_bun_installed():
+    """Audit F10: bun was detected but the node image has no bun, so builds failed with exit 127."""
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="bun install --frozen-lockfile",
+                                     start_command="bun run start"))
+    assert "npm install -g --no-fund --no-audit bun@1" in df
+    assert df.index("bun@1") < df.index("COPY --chown")  # cached layer before the source
+    plain = render_dockerfile(BuildSpec(runtime="node", build_command="npm ci", start_command="npm start"))
+    assert "bun@1" not in plain

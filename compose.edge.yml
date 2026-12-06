@@ -14,6 +14,9 @@
 # reaches the services over the internal Docker networks.
 
 x-edge-platform: &edge-platform
+  # Public stack: turns on the start-up guards (refuse a dev secret key, a missing encryption key or the
+  # console email backend). backend/.env may say "development" for local work; this overrides it here.
+  ROVER_ENV: production
   DEPLOYMENT_BASE_DOMAIN: riteshkr.xyz
   DEPLOYMENT_URL_SCHEME: https
   EDGE_TLS_TERMINATED: "true"   # Traefik serves customer routes on :80 behind the tunnel, no https redirect
