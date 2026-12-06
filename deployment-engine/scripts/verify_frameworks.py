@@ -272,7 +272,10 @@ def verify(name: str) -> dict:
 
         res["stage"] = "build"
         t0 = time.monotonic()
-        b = sh(["docker", "build", "--progress=plain", "-f", str(tmp / "Dockerfile.rover"), "-t", tag,
+        # FWVERIFY_BUILDER=rover-builder builds on the production builder (capped, firewalled), as the worker does.
+        builder = os.environ.get("FWVERIFY_BUILDER")
+        build_cmd = ["docker", "buildx", "build", "--builder", builder, "--load"] if builder else ["docker", "build"]
+        b = sh([*build_cmd, "--progress=plain", "-f", str(tmp / "Dockerfile.rover"), "-t", tag,
                 "--label", "rover.fwverify=true", "--secret", f"id=rover_env,src={tmp / 'build.env'}", str(ctx)],
                timeout=1800)
         res["build_seconds"] = round(time.monotonic() - t0)
