@@ -43,6 +43,9 @@ class BuildSpec:
     # Node workspace (monorepo) member: the build context is the workspace root, dependencies are installed
     # there, and the build and the running app use this sub-folder (e.g. "apps/web").
     app_dir: str = ""
+    # Next.js: keep .next/cache (the compiler's incremental cache) in a BuildKit cache mount scoped to this
+    # key (one service), so a rebuild recompiles only what changed. Empty = no build cache.
+    next_cache_key: str = ""
 
 
 def _check_command(name: str, cmd: str) -> None:
@@ -145,7 +148,15 @@ def render_dockerfile(spec: BuildSpec) -> str:
         if spec.app_dir:
             lines.append(f"WORKDIR /app/{_safe_relpath(spec.app_dir)}")
         if spec.build_command:
-            lines.append(_with_build_env(spec.build_command, caches, RUNTIME_UID))
+            build_caches = caches
+            next_key = re.sub(r"[^A-Za-z0-9_-]", "", spec.next_cache_key or "")[:60]
+            if next_key:
+                app = f"/app/{_safe_relpath(spec.app_dir)}" if spec.app_dir else "/app"
+                # Created as the app user first: BuildKit would create a missing parent of the mount as root.
+                lines.append(f"RUN mkdir -p {app}/.next")
+                build_caches += (f"--mount=type=cache,id=rover-next-{next_key},target={app}/.next/cache,"
+                                 f"uid={RUNTIME_UID},gid={RUNTIME_UID} ")
+            lines.append(_with_build_env(spec.build_command, build_caches, RUNTIME_UID))
         # Only for the running app: during the build it would make npm/pnpm/yarn skip devDependencies
         # (TypeScript, Tailwind, bundlers) that most build scripts need.
         lines += ["ENV NODE_ENV=production", f"ENV PORT={spec.port}", f"EXPOSE {spec.port}",

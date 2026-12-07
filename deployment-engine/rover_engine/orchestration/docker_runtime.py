@@ -91,7 +91,7 @@ class DockerEngine:
 
     def build_image(self, context_dir: str, dockerfile: str, image_ref: str, *, on_line: LineSink,
                     build_env_file: str | None, timeout: float, should_cancel=None,
-                    build_args: dict[str, str] | None = None) -> None:
+                    build_args: dict[str, str] | None = None, labels: dict[str, str] | None = None) -> None:
         if not _NAME_RE.match(image_ref.split("/")[-1].replace(":", "-")):
             raise ValueError("Invalid image reference")
         if self.builder:
@@ -100,6 +100,8 @@ class DockerEngine:
         else:
             args = [self.docker, "build"]
         args += ["--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref, "--label", "rover.managed=true"]
+        for k, v in (labels or {}).items():
+            args += ["--label", f"{k}={v}"]
         for k, v in (build_args or {}).items():
             args += ["--build-arg", f"{k}={v}"]
         if build_env_file:
@@ -175,6 +177,19 @@ class DockerEngine:
     def remove_image(self, image_ref: str) -> bool:
         """``docker rmi`` without -f: Docker refuses to remove an image a container still uses."""
         return self.runner.run([self.docker, "rmi", image_ref], timeout=120, capture=True).returncode == 0
+
+    def find_image(self, repository: str, label: str, value: str) -> str | None:
+        """Newest Rover-built tag of ``repository`` carrying ``label=value``, or None."""
+        res = self.runner.run([self.docker, "images", "--filter", "label=rover.managed=true",
+                               "--filter", f"label={label}={value}",
+                               "--format", "{{.Repository}}:{{.Tag}}", repository], timeout=30, capture=True)
+        if res.returncode != 0:
+            return None
+        refs = [ln.strip() for ln in res.output.splitlines() if ln.strip() and not ln.strip().endswith(":<none>")]
+        return refs[0] if refs else None
+
+    def tag_image(self, source_ref: str, target_ref: str) -> bool:
+        return self.runner.run([self.docker, "tag", source_ref, target_ref], timeout=30, capture=True).returncode == 0
 
     def image_exists(self, image_ref: str) -> bool:
         return self.runner.run([self.docker, "image", "inspect", "--format", "{{.Id}}", image_ref],

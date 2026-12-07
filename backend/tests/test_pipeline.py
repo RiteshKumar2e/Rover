@@ -21,6 +21,7 @@ class FakeDocker:
         self.container_running = container_running
         self.removed: list[str] = []
         self.crash_on_run = False
+        self.built: dict[str, str] = {}  # image ref -> rover.build-key label
 
     def run(self, args, *, on_line=None, capture=False, **kw):
         self.calls.append(list(args))
@@ -40,11 +41,26 @@ class FakeDocker:
             return CommandResult(0)
         sub = args[1]
         if sub == "build":
+            ref = args[args.index("-t") + 1]
+            key = next((a.split("=", 1)[1] for a in args if a.startswith("rover.build-key=")), "")
+            if self.build_ok:
+                self.built[ref] = key
             emit("#5 [3/5] RUN npm ci")
             emit("npm ERR! boom" if not self.build_ok else "#5 DONE 3.2s")
             return CommandResult(0 if self.build_ok else 1)
         if sub == "rm":
             self.removed.append(args[-1])
+            return CommandResult(0)
+        if sub == "images":
+            want = next((a.split("=", 2)[2] for a in args if a.startswith("label=rover.build-key=")), None)
+            refs = [r for r, k in reversed(self.built.items())
+                    if r.startswith(args[-1] + ":") and (want is None or k == want)]
+            return CommandResult(0, "\n".join(refs))
+        if sub == "tag":
+            self.built[args[3]] = self.built.get(args[2], "")
+            return CommandResult(0)
+        if sub == "rmi":
+            self.built.pop(args[-1], None)
             return CommandResult(0)
         if sub == "stop":
             self.container_running = False
@@ -113,6 +129,29 @@ def test_successful_deploy_goes_live(user, jobs, docker):
     assert any(a.startswith("id=rover_env,src=") for a in build)  # env via BuildKit secret
 
 
+def test_redeploy_of_an_unchanged_commit_reuses_the_image_without_building(user, jobs, docker):
+    svc_id, first = _queued(user, jobs)
+    assert pipeline.build_and_deploy(first) == "live"
+    builds = sum(1 for c in docker.calls if c[:2] == ["docker", "build"])
+    second = _deploy_again(user, svc_id)
+    assert pipeline.build_and_deploy(second) == "live"
+    assert sum(1 for c in docker.calls if c[:2] == ["docker", "build"]) == builds  # no second build
+    with SessionLocal() as db:
+        assert db.get(Deployment, second).image_ref == f"rover/api-server:{second[:12]}"
+        logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=second))
+    assert "Nothing to rebuild" in logs
+    assert ["docker", "tag", f"rover/api-server:{first[:12]}", f"rover/api-server:{second[:12]}"] in docker.calls
+
+
+def test_changed_build_variable_forces_a_rebuild():
+    base = pipeline.build_key("k", "sha", b"FROM node", b"A=1\n", ".")
+    assert base == pipeline.build_key("k", "sha", b"FROM node", b"A=1\n", ".")
+    assert base != pipeline.build_key("k", "sha", b"FROM node", b"A=2\n", ".")
+    assert base != pipeline.build_key("k", "sha2", b"FROM node", b"A=1\n", ".")
+    assert base != pipeline.build_key("k", "sha", b"FROM node:22", b"A=1\n", ".")
+    assert base != pipeline.build_key("k", "sha", b"FROM node", b"A=1\n", "apps/web")
+
+
 def test_second_deploy_supersedes_and_retires_old_container(user, jobs, docker):
     svc_id, first = _queued(user, jobs)
     pipeline.build_and_deploy(first)
@@ -132,6 +171,7 @@ def test_build_failure_keeps_previous_version_live(user, jobs, docker):
     svc_id, first = _queued(user, jobs)
     pipeline.build_and_deploy(first)
     docker.build_ok = False
+    docker.built.clear()  # a new commit: nothing to reuse
     second = _deploy_again(user, svc_id)
     assert pipeline.build_and_deploy(second) == "failed"
     with SessionLocal() as db:
@@ -300,6 +340,8 @@ class ImageDocker(FakeDocker):
             self.images.insert(0, args[args.index("-t") + 1])
         if args[:2] == ["docker", "images"]:
             self.calls.append(list(args))
+            if any(a.startswith("label=rover.build-key=") for a in args):
+                return CommandResult(0, "")  # these tests deploy one commit repeatedly: build every time
             return CommandResult(0, "\n".join(i for i in self.images if i.startswith(args[-1] + ":")))
         if args[:2] == ["docker", "rmi"]:
             self.calls.append(list(args))

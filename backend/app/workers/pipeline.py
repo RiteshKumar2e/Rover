@@ -5,6 +5,8 @@ containers; this process orchestrates them and reports state back to the control
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -138,6 +140,19 @@ def _read_json(folder: str | None, name: str) -> dict:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+BUILD_KEY_LABEL = "rover.build-key"
+
+
+def build_key(secret: str, commit_sha: str, dockerfile: bytes, build_env: bytes, context: str) -> str:
+    """Identifies everything a build's output depends on: the commit, the generated Dockerfile (runtime,
+    commands, versions, package manager), the build-time variables and the build folder. Keyed with the
+    server secret so the label never reveals anything about the variables."""
+    mac = hmac.new(secret.encode(), digestmod=hashlib.sha256)
+    for part in (commit_sha.encode(), dockerfile, build_env, context.encode()):
+        mac.update(len(part).to_bytes(8, "big") + part)
+    return mac.hexdigest()[:40]
 
 
 def http_health(host: str, port: int, path: str) -> tuple[bool, str]:
@@ -386,7 +401,9 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                                  publish_directory=snapshot.get("publish_directory") or "",
                                  language_version=detected.language_version if detected and detected.runtime == runtime else None,
                                  port=port, package_manager=pinned_package_manager(pm_repo),
-                                 cache_key=org_id, install_command=install_cmd, app_dir=app_dir)
+                                 cache_key=org_id, install_command=install_cmd, app_dir=app_dir,
+                                 next_cache_key=(f"{svc_id}-{app_dir}".replace("/", "-")
+                                                 if detected and detected.framework == "next" else ""))
                 snapshot["app_dir"] = app_dir
                 dockerfile = os.path.join(workdir, "Dockerfile.rover")
                 Path(dockerfile).write_text(render_dockerfile(spec), encoding="utf-8")
@@ -405,44 +422,54 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 db.commit()
             _move(deployment_id, sm.BUILDING, f"Building {runtime} image")
             image_ref = f"{s.image_prefix}/{slug}:{deployment_id[:12]}"
-            remaining = s.build_timeout_seconds
-            if build_line and build_line.limit not in (-1, None) and build_line.used is not None:
-                remaining = max(60, min(remaining, int((build_line.limit - build_line.used) * 60)))
-            if not _BUILD_SLOTS.acquire(blocking=False):
-                build_log.step(f"Waiting for a free build slot (MAX_CONCURRENT_BUILDS={s.max_concurrent_builds})")
-                while not _BUILD_SLOTS.acquire(timeout=5):
-                    if should_cancel():
-                        raise DeployCancelled()
-            tail: deque[str] = deque(maxlen=80)
+            key = build_key(s.secret_key, sha, Path(dockerfile).read_bytes(), Path(env_file).read_bytes(),
+                            os.path.relpath(build_context, checkout_dir))
+            reused = eng.find_image(image_repository(slug), BUILD_KEY_LABEL, key)
+            if reused and eng.tag_image(reused, image_ref):
+                build_log.step(f"Nothing to rebuild: commit {sha[:12]}, build settings and build variables are "
+                               f"unchanged, so Rover reuses image {reused}")
+                with SessionLocal() as db:
+                    db.get(Deployment, deployment_id).image_ref = image_ref
+                    db.commit()
+            else:
+                remaining = s.build_timeout_seconds
+                if build_line and build_line.limit not in (-1, None) and build_line.used is not None:
+                    remaining = max(60, min(remaining, int((build_line.limit - build_line.used) * 60)))
+                if not _BUILD_SLOTS.acquire(blocking=False):
+                    build_log.step(f"Waiting for a free build slot (MAX_CONCURRENT_BUILDS={s.max_concurrent_builds})")
+                    while not _BUILD_SLOTS.acquire(timeout=5):
+                        if should_cancel():
+                            raise DeployCancelled()
+                tail: deque[str] = deque(maxlen=80)
 
-            def build_line_sink(line: str) -> None:
-                tail.append(line)
-                build_log(line)
+                def build_line_sink(line: str) -> None:
+                    tail.append(line)
+                    build_log(line)
 
-            try:
-                build_started = time.monotonic()
-                eng.build_image(build_context, dockerfile, image_ref, on_line=build_line_sink, build_env_file=env_file,
-                                timeout=remaining, should_cancel=should_cancel)
-            except RuntimeError:
-                if runtime == "node":
-                    hint = explain_command_not_found("\n".join(tail), installed=bool(install_cmd) or bool(
-                        re.search(r"(npm\s+(ci|i|install)|pnpm\s+(i|install)|yarn|bun\s+(i|install))", snapshot.get("build_command") or "")),
-                        pkg=_read_json(context, "package.json"),
-                        workspace_pkgs=(_read_json(build_context, "package.json"),) if build_context != context else ())
-                    if hint:
-                        build_log.step(hint, "error")
-                raise
-            finally:
-                _BUILD_SLOTS.release()
-            build_log.flush()
-            with SessionLocal() as db:
-                record_usage(db, org_id, "build_seconds", int(time.monotonic() - build_started),
-                             service_id=svc_id, deployment_id=deployment_id)
-                d = db.get(Deployment, deployment_id)
-                d.image_ref = image_ref
-                db.commit()
-            build_started = None
-            build_log.step("Build finished")
+                try:
+                    build_started = time.monotonic()
+                    eng.build_image(build_context, dockerfile, image_ref, on_line=build_line_sink, build_env_file=env_file,
+                                    timeout=remaining, should_cancel=should_cancel, labels={BUILD_KEY_LABEL: key})
+                except RuntimeError:
+                    if runtime == "node":
+                        hint = explain_command_not_found("\n".join(tail), installed=bool(install_cmd) or bool(
+                            re.search(r"(npm\s+(ci|i|install)|pnpm\s+(i|install)|yarn|bun\s+(i|install))", snapshot.get("build_command") or "")),
+                            pkg=_read_json(context, "package.json"),
+                            workspace_pkgs=(_read_json(build_context, "package.json"),) if build_context != context else ())
+                        if hint:
+                            build_log.step(hint, "error")
+                    raise
+                finally:
+                    _BUILD_SLOTS.release()
+                build_log.flush()
+                with SessionLocal() as db:
+                    record_usage(db, org_id, "build_seconds", int(time.monotonic() - build_started),
+                                 service_id=svc_id, deployment_id=deployment_id)
+                    d = db.get(Deployment, deployment_id)
+                    d.image_ref = image_ref
+                    db.commit()
+                build_started = None
+                build_log.step("Build finished")
 
         if should_cancel():
             raise DeployCancelled()
@@ -471,7 +498,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         health_path = snapshot.get("health_check_path") or "/"
         deadline = time.monotonic() + s.health_check_timeout_seconds
         deploy_log.step(f"Waiting for the app to respond on port {port} at {health_path}")
-        healthy, detail = False, ""
+        healthy, detail, pause = False, "", 0.25
         while time.monotonic() < deadline:
             if should_cancel():
                 raise DeployCancelled()
@@ -482,7 +509,9 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             healthy, detail = http_health(new_container, port, health_path)
             if healthy:
                 break
-            time.sleep(2)
+            # Most apps answer within a second or two: check often at first, then back off to 1 s.
+            time.sleep(pause)
+            pause = min(1.0, pause * 2)
         if not healthy:
             eng.logs_since(new_container, None, deploy_log)
             raise RuntimeError(f"Health check failed after {s.health_check_timeout_seconds}s ({detail}). "

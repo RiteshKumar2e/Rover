@@ -269,6 +269,22 @@ def test_node_dockerfile_installs_in_its_own_step_with_dev_dependencies():
     assert "unset NODE_ENV" not in lines[build]  # the customer's build still sees their variables
 
 
+def test_next_build_keeps_its_compiler_cache_between_builds_of_one_service():
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build", start_command="npm start",
+                                     install_command="npm ci", cache_key="org1", next_cache_key="svc1-"))
+    build = next(ln for ln in df.splitlines() if "npm run build" in ln)
+    assert "--mount=type=cache,id=rover-next-svc1-,target=/app/.next/cache,uid=10001,gid=10001" in build
+    # .next exists (owned by the app user) before the mount, or BuildKit would create it as root.
+    assert df.index("RUN mkdir -p /app/.next") < df.index(build)
+    install = next(ln for ln in df.splitlines() if "npm ci" in ln)
+    assert ".next/cache" not in install
+    member = render_dockerfile(BuildSpec(runtime="node", build_command="pnpm run build", app_dir="apps/web",
+                                         next_cache_key="svc1-apps-web"))
+    assert "target=/app/apps/web/.next/cache" in member
+    plain = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build"))
+    assert ".next/cache" not in plain
+
+
 def test_monorepo_member_builds_from_the_workspace_root(tmp_path):
     import json
 
