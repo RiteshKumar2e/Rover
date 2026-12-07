@@ -42,8 +42,9 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 |---|---|
 | **Git-native deploys** | Deploy from a GitHub repository (with auto-deploy on push) or any public Git URL |
 | **Automatic build detection** | Detects runtime, package manager, root folder, and build/start commands, and shows the evidence for each suggestion |
-| **Isolated, reproducible builds** | Images are built with BuildKit; build-time secrets never land in image layers |
-| **Hardened runtime** | Non-root, read-only filesystem, dropped capabilities, resource limits and a dedicated network per service |
+| **Isolated, reproducible builds** | Images are built on a dedicated BuildKit builder capped in memory and CPU, behind the egress firewall; build-time secrets never land in image layers |
+| **Hardened runtime** | Non-root, read-only filesystem, dropped capabilities, an init process for clean shutdown, resource limits and a dedicated network per service |
+| **Egress firewall** | Customer apps and builds can reach the internet but not the host, private networks or cloud metadata; re-applied automatically after a Docker restart |
 | **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
 | **Full observability** | Live build, deploy and runtime logs, an audit trail of events, deploy history and container metrics |
 | **Rollbacks and redeploys** | Redeploy, roll back or cancel any deploy from its history |
@@ -169,6 +170,8 @@ the only component with Docker access, picks it up.
 | **worker** | Deployment engine: clones, detects, builds with BuildKit, starts containers, health-checks, routes, and collects logs and metrics. **The only component with Docker access** | Container |
 | **redis** | Build queue and worker heartbeats. Password-protected and bound to `127.0.0.1` | Container |
 | **traefik** | Gateway for deployed services. Routes by host name, only after a health check passes | Container |
+| **egress-guard** | Applies the egress firewall ([`scripts/harden-worker-host.sh`](scripts/harden-worker-host.sh)) in the Docker host and re-applies it within 60 s if it disappears | Privileged container, host network |
+| **rover-builder** | BuildKit builder used for every customer build: `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` caps, on the firewalled `rover-build` network. Created by the worker on first build | Container (`buildx_buildkit_rover-builder0`) |
 | **cloudflared** | Public access: a named tunnel for `riteshkr.xyz` (`compose.edge.yml`), or a temporary Quick Tunnel (`tunnel` profile) | Container |
 | **Turso** | System of record: users, workspaces, projects, services, deployments, events and env-var metadata | Hosted (free tier) |
 
@@ -372,6 +375,7 @@ Then open **http://localhost:8080**.
 | `scripts\check-rover.ps1` | Health check across Docker, containers, API, Turso, Redis, worker heartbeat, tunnels and deployed apps |
 | `scripts\stop-rover.ps1` | Stop the platform (data is preserved) |
 | `scripts\stop-rover.ps1 -IncludeApps` | Also stop deployed services and their tunnels |
+| `docker exec rover-egress-guard iptables-nft -S ROVER-EGRESS` | Show the egress firewall rules |
 
 The **Infrastructure** page inside Rover (visible to `PLATFORM_ADMINS` only) shows the same live status: Turso latency and schema version,
 queue depth, worker, Docker engine, memory available to Docker, running containers, active builds and
@@ -500,19 +504,30 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 ### Controls in place
 
 **Customer containers**
-- Run as a non-root user with a read-only filesystem
+- Run as a non-root user with a read-only filesystem, with an init process so they stop cleanly on SIGTERM
 - All Linux capabilities dropped; `no-new-privileges` enforced
 - Memory, CPU, PID and file-handle limits
 - Log rotation
-- A dedicated Docker network per service
+- A dedicated Docker network per service (bridge `rvr<hash>`)
+- Egress firewall: no access to the host, private ranges (RFC1918, CGNAT, loopback), cloud metadata or Traefik's metrics; public internet allowed
 - Never privileged and never given the Docker socket
+- Health checks do not follow redirects; old containers get a grace period before they stop
 
 **Builds**
 - Build-time environment variables are passed as BuildKit secrets and never written into image layers
+- Run on the dedicated `rover-builder` (default 3 GB / 2 CPUs) whose network is behind the same egress firewall
+- Old images and build cache are pruned (`IMAGE_RETENTION`, hourly housekeeping)
 
 **Control-plane isolation**
 - The API has no Docker access
 - Customer networks cannot reach the API, the worker or Turso credentials
+
+**API**
+- Every tenant route checked for cross-tenant access by an automated test
+- Login limited per IP and per account (20 attempts per 15 minutes); CSRF header on state-changing requests
+- Request bodies capped (1 MiB, 25 MiB for the GitHub webhook); signed webhooks, redeliveries do not rebuild
+- Log streams re-check the session every 15 s; unverified custom-domain claims expire after 24 h
+- Secrets printed by an app are masked in its runtime logs
 
 **Infrastructure and data**
 - Redis requires a password and listens only on `127.0.0.1`
@@ -525,8 +540,8 @@ These are the reasons Rover is an invite-only beta:
 | Limitation | Implication |
 |---|---|
 | **Shared kernel** | Containers share the laptop's kernel. Docker isolation is not a security boundary against hostile code; gVisor or microVMs would be required. Restrict who can sign up (`SIGNUP_ALLOWLIST`) or what can be built (`REPOSITORY_POLICY=allowlist`) if you do not trust your users |
-| **Open egress** | Customer containers have normal internet access and can reach host services via Docker Desktop's `host.docker.internal`. Do not run other unprotected services on the host |
-| **No egress firewall** | There is no cloud metadata endpoint on a laptop, but outbound traffic is not filtered either |
+| **Egress firewall is host-level** | It lives in the Docker host's kernel and is kept there by `egress-guard`. If that container is stopped, a Docker restart leaves customer apps unfiltered until it runs again |
+| **Sign-up reveals existing e-mails** | Registering an address that already has an account says so |
 | **Public tunnel URLs** | Anyone who has a Quick Tunnel URL can reach that service |
 | **Single machine** | No redundancy, no backups of running services and no uptime guarantee |
 
@@ -581,6 +596,11 @@ docker compose --env-file backend\.env config --quiet
 
 # Real Docker builds of Go, Rust and Java samples
 python deployment-engine\scripts\smoke_runtimes.py
+
+# Build, run (production hardening) and HTTP-check sample apps for every supported framework
+# (Express/pnpm/yarn/bun, NestJS, Next.js, Nuxt, Remix, Vite, Astro, FastAPI, Flask, Django, Pipenv, Go, Java, Spring Boot, Rust).
+# Set FWVERIFY_BUILDER=rover-builder to build on the production builder. Cleans up after itself.
+backend\.venv\Scripts\python deployment-engine\scripts\verify_frameworks.py [sample ...] [--json out.json]
 ```
 
 ### End-to-end deploy check
