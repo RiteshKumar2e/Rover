@@ -529,3 +529,25 @@ def pinned_package_manager(repo: RepoView) -> str | None:
     if repo.exists("yarn.lock") and not repo.exists(".yarnrc.yml"):
         return "yarn@1"
     return None
+
+
+_INSTALL_STEP_RE = re.compile(
+    r"(^|&&|;|\|\|)\s*(npm\s+(ci|install|i)\b|pnpm\s+(install|i)\b|yarn\s*($|&&|;|\|\||install\b|--)|bun\s+(install|i)\b)")
+
+
+def has_node_install(command: str) -> bool:
+    """True when a Node build command installs dependencies itself (npm ci, pnpm install, yarn, bun install, ...)."""
+    return bool(_INSTALL_STEP_RE.search(command or ""))
+
+
+def node_build_with_install(build_command: str, detected_build: str | None) -> str | None:
+    """A Node build command that never installs dependencies (``npm run build`` typed into the settings, or
+    an empty one) fails with "<tool>: not found". Returns the command with the detected install step in
+    front, or None when nothing needs to change."""
+    if has_node_install(build_command):
+        return None
+    install = (detected_build or "").split("&&")[0].strip()
+    if not has_node_install(install):
+        install = "npm install"
+    build = (build_command or "").strip()
+    return f"{install} && {build}" if build else install

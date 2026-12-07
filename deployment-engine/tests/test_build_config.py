@@ -240,3 +240,19 @@ def test_pipenv_without_lockfile_does_not_use_deploy():
     locked = detect(DictRepo({"Pipfile": "[packages]\nflask='*'\n", "Pipfile.lock": "{}",
                               "app.py": "from flask import Flask\napp=Flask(__name__)"}))
     assert "--deploy" in locked.build_command
+
+
+def test_node_build_without_install_gets_the_detected_install_step():
+    """A build command of just `npm run build` failed with `next: not found` (dependencies never installed)."""
+    from rover_engine.runtimes.detect import has_node_install, node_build_with_install
+
+    assert node_build_with_install("npm run build", "npm ci && npm run build") == "npm ci && npm run build"
+    assert node_build_with_install("pnpm build", "pnpm install --frozen-lockfile && pnpm run build") == \
+        "pnpm install --frozen-lockfile && pnpm build"
+    assert node_build_with_install("", "yarn install --frozen-lockfile && yarn build") == "yarn install --frozen-lockfile"
+    assert node_build_with_install("next build", None) == "npm install && next build"
+    for already in ("npm ci && npm run build", "npm install", "npm i && vite build", "yarn && yarn build",
+                    "yarn install --immutable && yarn build", "pnpm i && pnpm build", "bun install && bun run build"):
+        assert has_node_install(already) and node_build_with_install(already, "npm ci") is None
+    assert not has_node_install("npm run install-hooks && npm run build")  # a script name is not an install
+    assert not has_node_install("npm run build") and not has_node_install("yarn build")

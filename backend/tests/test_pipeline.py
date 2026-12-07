@@ -392,3 +392,16 @@ def test_retention_is_off_by_default_and_prunes_only_old_rows(user, jobs, docker
         assert db.query(LogLine).filter_by(service_id=svc_id, message="old").count() == 0
         assert db.query(LogLine).filter_by(service_id=svc_id).count() > 0  # recent build/deploy logs kept
         assert db.query(ServiceMetric).filter_by(service_id=svc_id).count() == 1
+
+
+def test_node_build_command_without_install_installs_dependencies_first(user, jobs, docker, monkeypatch):
+    """Regression (2026-12-07): build command `npm run build` -> `next: not found`; deps were never installed."""
+    written = {}
+    real_render = pipeline.render_dockerfile
+    monkeypatch.setattr(pipeline, "render_dockerfile", lambda spec: written.setdefault("df", real_render(spec)))
+    svc_id, dep_id = _queued(user, jobs, runtime="node", build_command="npm run build", start_command="npm start")
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    assert "npm install && npm run build" in written["df"]
+    with SessionLocal() as db:
+        msgs = [ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id)]
+    assert any("does not install dependencies" in m for m in msgs)

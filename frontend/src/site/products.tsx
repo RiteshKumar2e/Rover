@@ -113,11 +113,11 @@ export const PRODUCTS: Product[] = [
         <Band>
           <SectionHeading title="Frameworks and their start command" text="Detected automatically; all of them run as Node.js web services." />
           <SpecTable label="Frameworks" columns={['Framework', 'Build command', 'Start command']} rows={[
-            ['Vite (React, Vue, Svelte)', 'npm run build', 'node .rover/spa-server.mjs dist'],
-            ['Create React App', 'npm run build', 'node .rover/spa-server.mjs build'],
-            ['Angular', 'npm run build', 'node .rover/spa-server.mjs dist/<project>/browser'],
-            ['Astro', 'npm run build', 'node .rover/spa-server.mjs dist'],
-            ['Next.js', 'npm run build', 'npm start (next start)'],
+            ['Vite (React, Vue, Svelte)', 'npm install && npm run build', 'node .rover/spa-server.mjs dist'],
+            ['Create React App', 'npm install && npm run build', 'node .rover/spa-server.mjs build'],
+            ['Angular', 'npm install && npm run build', 'node .rover/spa-server.mjs dist/<project>/browser'],
+            ['Astro', 'npm install && npm run build', 'node .rover/spa-server.mjs dist'],
+            ['Next.js', 'npm install && npm run build', 'npm start (next start)'],
             ['Plain HTML', 'none', 'node .rover/spa-server.mjs .'],
           ]} />
           <Text type="supporting">Rover adds the server file at build time; an app with its own start script runs that instead. Check the Angular output folder in the start command.</Text>

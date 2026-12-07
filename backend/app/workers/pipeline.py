@@ -35,7 +35,8 @@ from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, 
 from rover_engine.routing.traefik import dynamic_config, redirect_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtime.docker_adapter import probe_http
-from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime, pinned_package_manager
+from rover_engine.runtimes.detect import (DirectoryRepo, detect, detect_for_runtime, node_build_with_install,
+                                         pinned_package_manager)
 from rover_engine.runtimes.resolve import resolve
 from rover_engine.security.profile import HardeningProfile, ResourceLimits
 
@@ -335,6 +336,13 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 if not dockerfile.startswith(context) or not os.path.isfile(dockerfile):
                     raise RuntimeError(f"Dockerfile '{snapshot.get('dockerfile_path')}' not found")
             else:
+                if runtime == "node":
+                    fixed = node_build_with_install(snapshot.get("build_command") or "",
+                                                    detected.build_command if detected and detected.runtime == "node" else None)
+                    if fixed:
+                        build_log.step(f"The build command does not install dependencies; running {fixed.split(' && ')[0]!r} "
+                                       "first. Add it to the build command in the service settings to silence this.", "warn")
+                        snapshot["build_command"] = fixed
                 spec = BuildSpec(runtime=runtime, build_command=snapshot.get("build_command") or "",
                                  start_command=snapshot.get("start_command") or "",
                                  publish_directory=snapshot.get("publish_directory") or "",
