@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     max_concurrent_builds: int = Field(default=1, ge=1, le=8, alias="MAX_CONCURRENT_BUILDS")
     # Dedicated BuildKit builder with memory/CPU caps on a firewalled rvr network (see DockerEngine).
     # Empty = the daemon's default builder (no limits; build steps can reach host services).
+    # Platform hostnames redirected by Traefik, "host=url,host=url", e.g. www.example.com=https://rover.example.com.
+    platform_redirects: str = Field(default="", alias="PLATFORM_REDIRECTS")
     build_builder: str = Field(default="", alias="ROVER_BUILDER")
     build_memory: str = Field(default="3g", pattern=r"^[0-9]+[kKmMgG]?$", alias="ROVER_BUILD_MEMORY")
     build_cpus: float = Field(default=2.0, gt=0, le=64, alias="ROVER_BUILD_CPUS")

@@ -85,3 +85,33 @@ def router_labels(service_slug: str, hostnames: list[str], port: int, network: s
     else:
         labels[f"traefik.http.routers.{name}.entrypoints"] = "web"
     return labels
+
+
+def redirect_config(redirects: dict[str, str]) -> str:
+    """Traefik file-provider YAML that permanently redirects platform hostnames (e.g. www.<domain>) to a URL,
+    keeping the path and query. Served on the ``web`` entrypoint, which the edge tunnel targets."""
+    lines = ["http:", "  routers:"]
+    middlewares = ["  middlewares:"]
+    for i, (host, target) in enumerate(sorted(redirects.items())):
+        host = host.lower()
+        if not is_valid_hostname(host):
+            raise ValueError(f"Invalid hostname: {host}")
+        if not re.fullmatch(r"https?://[a-z0-9.-]+(:\d{1,5})?", target.lower().rstrip("/")):
+            raise ValueError(f"Invalid redirect target: {target}")
+        name = f"platform-redirect-{i}"
+        lines += [
+            f"    {name}:",
+            f"      rule: \"Host(`{host}`)\"",
+            "      entryPoints: [web, websecure]",
+            f"      middlewares: [{name}]",
+            "      service: noop@internal",
+            "      priority: 1000",
+        ]
+        middlewares += [
+            f"    {name}:",
+            "      redirectRegex:",
+            "        regex: \"^https?://[^/]+(.*)\"",
+            f"        replacement: \"{target.rstrip('/')}${{1}}\"",
+            "        permanent: true",
+        ]
+    return "\n".join(lines + middlewares) + "\n"

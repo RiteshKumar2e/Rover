@@ -32,7 +32,7 @@ from rover_engine.builders.dockerfile_gen import (SPA_SERVER_PATH, SPA_SERVER_SO
                                                   env_file_for_build, render_dockerfile)
 from rover_engine.orchestration.docker_runtime import DockerEngine
 from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, Runner, SubprocessRunner
-from rover_engine.routing.traefik import dynamic_config
+from rover_engine.routing.traefik import dynamic_config, redirect_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtime.docker_adapter import probe_http
 from rover_engine.runtimes.detect import DirectoryRepo, detect, detect_for_runtime, pinned_package_manager
@@ -814,9 +814,37 @@ def sync_generated_domains() -> int:
     return changed
 
 
+PLATFORM_REDIRECTS_FILE = "_platform-redirects.yml"  # service slugs never start with "_"
+
+
+def write_platform_redirects() -> int:
+    """Traefik redirects for platform hostnames (PLATFORM_REDIRECTS), e.g. www.<domain> -> the dashboard.
+    Without one, a visitor typing www gets Traefik's bare 404. Removed when the setting is empty."""
+    s = get_settings()
+    redirects = {}
+    for item in s.platform_redirects.split(","):
+        host, sep, target = item.strip().partition("=")
+        if sep and host.strip() and target.strip():
+            redirects[host.strip().lower()] = target.strip()
+    routes = Path(s.traefik_routes_dir)
+    routes.mkdir(parents=True, exist_ok=True)
+    target = routes / PLATFORM_REDIRECTS_FILE
+    if not redirects:
+        target.unlink(missing_ok=True)
+        return 0
+    tmp = routes / f".{PLATFORM_REDIRECTS_FILE}.tmp"
+    tmp.write_text(redirect_config(redirects), encoding="utf-8")
+    os.replace(tmp, target)
+    return len(redirects)
+
+
 def sync_all_routes() -> None:
     """Rewrite the Traefik route of every live service (worker start-up), e.g. after the platform
     domain or edge TLS mode changed. Only containers this worker knows about are routed."""
+    try:
+        write_platform_redirects()
+    except Exception as exc:
+        log.warning("platform redirects not written: %s", exc)
     try:
         n = sync_generated_domains()
         if n:

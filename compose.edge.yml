@@ -21,6 +21,7 @@ x-edge-platform: &edge-platform
   DEPLOYMENT_URL_SCHEME: https
   EDGE_TLS_TERMINATED: "true"   # Traefik serves customer routes on :80 behind the tunnel, no https redirect
   SERVICE_TUNNELS: "false"      # services get <slug>.riteshkr.xyz instead of temporary trycloudflare URLs
+  PLATFORM_REDIRECTS: www.riteshkr.xyz=https://rover.riteshkr.xyz  # www would otherwise hit Traefik's 404
 
 services:
   api:
