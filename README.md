@@ -308,14 +308,7 @@ Rover stores all of its state in Turso and **will not start without it**. There 
 
 ## 5. Configuration
 
-Configuration lives in two files. **Neither is ever committed.**
-
-| File | Contents | Exposed to browsers? |
-|---|---|---|
-| `backend\.env` | Turso URL and token, secrets, GitHub App, Redis password, beta controls | **No** |
-| `frontend\.env` | Public `VITE_*` values only (site URL, contact e-mail, Turnstile site key) | **Yes**, baked into the build |
-
-Create both from the provided examples:
+Create `backend\.env` and `frontend\.env` from the provided examples:
 
 ```powershell
 Copy-Item backend\.env.example  backend\.env
