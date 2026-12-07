@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DetectionSummary, FieldHint } from '../features/buildConfig'
-import { RUNTIMES, rootOptions, runtimeLabel, suggestedValue, type Inspection } from '../features/buildConfigModel'
+import { PRESETS, RUNTIMES, RUNTIME_CHOICES, rootOptions, runtimeLabel, suggestedValue, type Inspection } from '../features/buildConfigModel'
 import { configErrors } from '../pages/dashboard/NewServicePage'
 import type { Detection } from '../types/api'
 
@@ -30,6 +30,14 @@ describe('build configuration helpers', () => {
     expect(values).not.toContain('ruby')
     expect(runtimeLabel('java')).toBe('Java')
     expect(runtimeLabel('php')).toBe('Php')
+  })
+
+  it('offers Next.js and Django as shortcuts under their runtimes', () => {
+    const labels = RUNTIME_CHOICES.map((r) => r.label)
+    expect(labels.indexOf('Next.js')).toBe(labels.indexOf('Node.js') + 1)
+    expect(labels.indexOf('Django')).toBe(labels.indexOf('Python') + 1)
+    expect(PRESETS.find((p) => p.label === 'Next.js')?.runtime).toBe('node')
+    expect(PRESETS.find((p) => p.label === 'Django')?.runtime).toBe('python')
   })
 
   it('maps detection to field values', () => {

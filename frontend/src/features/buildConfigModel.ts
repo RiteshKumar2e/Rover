@@ -19,13 +19,27 @@ export interface Inspection {
 /** Runtimes Rover builds itself. Others are detected but need a Dockerfile. */
 export const RUNTIMES: { value: Runtime; label: string; description: string }[] = [
   { value: 'auto', label: 'Auto-detect', description: 'Detected from the repository on every build' },
-  { value: 'node', label: 'Node.js', description: 'package.json · npm, pnpm, yarn or bun' },
+  { value: 'node', label: 'Node.js', description: 'React, Vite, Express… · npm, pnpm, yarn or bun' },
   { value: 'python', label: 'Python', description: 'requirements.txt, pyproject.toml (uv, poetry) or Pipfile' },
   { value: 'go', label: 'Go', description: 'go.mod' },
   { value: 'rust', label: 'Rust', description: 'Cargo.toml' },
   { value: 'java', label: 'Java', description: 'Maven (pom.xml) or Gradle' },
   { value: 'docker', label: 'Docker', description: 'Your Dockerfile' },
 ]
+
+/** Framework shortcuts in the runtime list: they pick the runtime and fill in its usual commands. Rover
+ * still installs dependencies itself and, for Django, builds a bundled front-end and collects static files. */
+export const PRESETS: { value: string; label: string; description: string; runtime: Runtime; build_command: string; start_command: string }[] = [
+  { value: 'preset:next', label: 'Next.js', description: 'Node.js · next build, then next start', runtime: 'node',
+    build_command: 'npm run build', start_command: '' },
+  { value: 'preset:django', label: 'Django', description: 'Python · gunicorn; front-end and collectstatic handled', runtime: 'python',
+    build_command: '', start_command: '' },
+]
+
+/** The runtime list with the framework shortcuts after Node.js and Python. */
+export const RUNTIME_CHOICES = RUNTIMES.flatMap((r) => [
+  r, ...PRESETS.filter((p) => p.runtime === r.value).map(({ value, label, description }) => ({ value, label, description })),
+])
 
 export const runtimeLabel = (r: string) => RUNTIMES.find((x) => x.value === r)?.label ?? r.charAt(0).toUpperCase() + r.slice(1)
 

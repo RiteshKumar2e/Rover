@@ -27,7 +27,7 @@ import { ApiError, get, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
 import type { Deployment, GitHubInstallation, GitHubRepo, GitHubStatus, OverridableField, Plan, Project, Runtime, Service } from '../../types/api'
 import { DetectionSummary, FieldHint, InspectionNotes } from '../../features/buildConfig'
-import { RUNTIMES, rootOptions, runtimeLabel, suggestedValue, useInspection } from '../../features/buildConfigModel'
+import { PRESETS, RUNTIME_CHOICES, rootOptions, runtimeLabel, suggestedValue, useInspection } from '../../features/buildConfigModel'
 import { usePageMeta } from '../../lib/usePageMeta'
 import { selectionLabel } from '../../features/github/GitHubConnections'
 
@@ -256,6 +256,7 @@ export function NewServicePage() {
       void qc.invalidateQueries({ queryKey: ['projects', orgId] })
     },
   })
+  const [preset, setPreset] = useState<string | null>(null)
   const set = (patch: Partial<Config>) => setConfig((c) => ({ ...c, ...patch }))
   const edit = (field: OverridableField, patch: Partial<Config>) => {
     set(patch)
@@ -400,8 +401,14 @@ export function NewServicePage() {
                 status={errors.root_directory ? { type: 'error', message: errors.root_directory } : undefined} />
             )}
             <DetectionSummary detection={detection} error={insp?.selected?.error} />
-            <Selector label="Runtime" value={config.runtime} width="100%" options={RUNTIMES}
-              onChange={(v) => edit('runtime', { runtime: (v ?? 'auto') as Runtime })} />
+            <Selector label="Runtime" value={preset ?? config.runtime} width="100%" options={RUNTIME_CHOICES}
+              onChange={(v) => {
+                const p = PRESETS.find((x) => x.value === v)
+                setPreset(p ? p.value : null)
+                if (!p) { edit('runtime', { runtime: (v ?? 'auto') as Runtime }); return }
+                // Empty commands are filled from detection at build time (e.g. Django's gunicorn <project>.wsgi).
+                edit('runtime', { runtime: p.runtime, build_command: p.build_command, start_command: p.start_command })
+              }} />
             <FieldHint value={config.runtime} suggestion={suggestion('runtime')} isOverride={touched.includes('runtime')}
               onUseSuggestion={() => applySuggestion('runtime')} />
             {config.runtime !== 'docker' ? (

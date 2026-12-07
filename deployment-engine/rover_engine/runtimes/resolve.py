@@ -37,7 +37,10 @@ def resolve(saved: dict, overridden: list[str] | None, previous: dict | None, ne
         return res
 
     runtime = cfg.get("runtime") or "auto"
-    if new.get("supported", True) and _follows("runtime", runtime, over, previous) and new.get("runtime") != runtime:
+    # "auto" is never a choice to keep, even when the form marked the field as edited (e.g. a service created
+    # while repository inspection was unavailable): it always takes the detected runtime.
+    follows = runtime == "auto" or _follows("runtime", runtime, over, previous)
+    if new.get("supported", True) and follows and new.get("runtime") != runtime:
         if runtime != "auto":
             res.changed.append(("runtime", runtime, new["runtime"]))
         cfg["runtime"] = runtime = new["runtime"]

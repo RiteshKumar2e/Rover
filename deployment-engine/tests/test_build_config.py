@@ -216,6 +216,10 @@ def test_resolve_runtime_auto_and_pinned():
     assert auto.config["runtime"] == "node" and auto.changed == []
     pinned = resolve({**SAVED, "runtime": "docker"}, ["runtime"], PREV, NEW)
     assert pinned.config["runtime"] == "docker" and pinned.config["build_command"] == "npm ci"
+    # Created while inspection was down: the form sent "auto" marked as edited. Auto still takes detection.
+    marked = resolve({"runtime": "auto", "build_command": "npm run build", "start_command": ""},
+                     ["runtime", "build_command"], None, NEW)
+    assert marked.config["runtime"] == "node" and marked.config["build_command"] == "npm run build"
 
 
 # ---- generated Dockerfiles for the new runtimes ----------------------------------------------------
