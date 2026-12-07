@@ -86,6 +86,8 @@ services:
         FROM docker:27-cli
         RUN apk add --no-cache iptables
         COPY harden-worker-host.sh /harden-worker-host.sh
+        # A Windows checkout (core.autocrlf) gives CRLF; sh then fails on "set -eu\r" and no rules get applied.
+        RUN sed -i 's/\r$$//' /harden-worker-host.sh && sh -n /harden-worker-host.sh
     container_name: rover-egress-guard
     privileged: true
     network_mode: host
