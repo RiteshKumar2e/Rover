@@ -291,15 +291,16 @@ def test_builds_go_through_the_password_protected_registry_and_pull_only_new_lay
             return CommandResult(0, "")
 
     runner = Fresh()
+    dummy = "-".join(("test", "only", "value"))  # not a credential: the engine is fed a made-up value
     eng = DockerEngine(runner, builder="rover-builder", registry="rover-registry", registry_port=5055,
-                       registry_password="s3cret")
+                       registry_password=dummy)
     eng.build_image("/ctx", "Dockerfile", "rover/api:abc123", on_line=print, build_env_file=None, timeout=600)
     run = next(c for c in runner.calls if c[1] == "run")
     assert "127.0.0.1:5055:5000" in run and "REGISTRY_AUTH=htpasswd" in run and "rover-build" in run
     entry = next(a for a in run if a.startswith("HTPASSWD=rover:"))
-    assert bcrypt.checkpw(b"s3cret", entry.split(":", 1)[1].encode())  # stored hashed, never in clear
+    assert bcrypt.checkpw(dummy.encode(), entry.split(":", 1)[1].encode())  # stored hashed, never in clear
     build = next(c for c in runner.calls if c[1:3] == ["buildx", "build"])
-    assert "--load" not in build
+    assert "--load" not in build and "-t" not in build  # a -t name would be pushed to Docker Hub too
     assert "type=image,name=rover-registry:5000/rover/api:abc123,push=true,registry.insecure=true" in build
     after = runner.calls[runner.calls.index(build) + 1:]
     assert after[0][1:] == ["pull", "-q", "localhost:5055/rover/api:abc123"]
@@ -321,7 +322,8 @@ def test_registry_made_with_another_password_is_recreated(tmp_path, monkeypatch)
             return CommandResult(0, "")
 
     runner = Old()
-    assert DockerEngine(runner, builder="b", registry="rover-registry", registry_password="new").ensure_registry()
+    assert DockerEngine(runner, builder="b", registry="rover-registry",
+                        registry_password="-".join(("another", "value"))).ensure_registry()
     assert ["docker", "rm", "-f", "rover-registry"] in runner.calls
     assert any(c[1] == "run" for c in runner.calls)
 

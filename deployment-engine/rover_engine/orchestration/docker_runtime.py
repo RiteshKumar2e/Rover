@@ -192,7 +192,9 @@ class DockerEngine:
                 args.append("--load")
         else:
             args = [self.docker, "build"]
-        args += ["--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref, "--label", "rover.managed=true"]
+        args += ["--progress=plain", "--pull", "-f", dockerfile, "--label", "rover.managed=true"]
+        if not via_registry:  # with the registry the name is in --output; a -t name would be pushed too
+            args += ["-t", image_ref]
         for k, v in (labels or {}).items():
             args += ["--label", f"{k}={v}"]
         for k, v in (build_args or {}).items():
