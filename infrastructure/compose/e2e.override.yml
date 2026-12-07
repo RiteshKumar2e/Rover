@@ -9,6 +9,13 @@ x-e2e-env: &e2e-env
   TRUSTED_REPOS: ${E2E_TRUSTED_REPOS:-render-examples}
   SERVICE_TUNNELS: "true"
   EMAIL_BACKEND: console
+  # The e2e script registers its throwaway user through the API; a Turnstile challenge (from backend/.env)
+  # can only be solved in a browser. The e2e app listens on 127.0.0.1 only.
+  TURNSTILE_SECRET_KEY: ""
+  # Its own region: this stack shares Rover's database and Docker, and a worker manages every service of
+  # its region (tunnels, sweeps, routes). As "local" it acted on the real services (2026-12-07). The e2e API
+  # only sees this worker's heartbeat, so test services land here; the main stack never offers this region.
+  ROVER_REGION: ${E2E_REGION:-eastus}
 
 services:
   redis:
@@ -29,4 +36,5 @@ services:
     ports: !reset []
   frontend:
     image: rover-frontend:latest
-    ports: !reset ["127.0.0.1:8090:8080"]
+    # !override replaces the base file's 127.0.0.1:8080 mapping (!reset would leave no port at all).
+    ports: !override ["127.0.0.1:8090:8080"]

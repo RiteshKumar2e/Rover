@@ -457,3 +457,17 @@ def test_build_script_tool_that_is_not_declared_fails_before_building(user, jobs
     assert not any(c[:2] == ["docker", "build"] for c in docker.calls)  # no doomed image build
     with SessionLocal() as db:
         assert "does not declare `next`" in db.get(Deployment, dep_id).error_message
+
+
+def test_recreated_gateway_is_reattached_to_live_service_networks(user, jobs, docker, monkeypatch):
+    """Regression (2026-12-07): `compose up` recreated Traefik, which lost rover-net-<slug>; the route
+    file was still there, so the service answered 502 until it was redeployed."""
+    monkeypatch.setattr(get_settings(), "traefik_container", "rover-traefik")
+    svc_id, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    docker.calls.clear()
+    assert pipeline.reattach_gateway() == 1
+    assert ["docker", "network", "connect", "rover-net-api-server", "rover-traefik"] in docker.calls
+    docker.calls.clear()
+    pipeline.sync_all_routes()  # worker start-up
+    assert ["docker", "network", "connect", "rover-net-api-server", "rover-traefik"] in docker.calls

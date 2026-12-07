@@ -851,7 +851,27 @@ def sync_routes(service_id: str) -> None:
             return
         name = _current_container(db, svc)
         if name:
+            if svc.region == get_settings().region:
+                # A recreated Traefik (compose up, Docker restart) has lost the per-service network it was
+                # attached to at deploy time; without this the route exists but every request is a 502.
+                engine().ensure_network(network_name(svc.slug), _attachments())
             write_route(svc.slug, _hostnames(db, svc), f"http://{name}:{_port(db, svc)}")
+
+
+def reattach_gateway() -> int:
+    """Re-attach Traefik and the worker to the network of every live service on this host (idempotent).
+    Run by the reconcile cron so a Traefik recreated while the worker kept running is repaired too."""
+    with SessionLocal() as db:
+        slugs = list(db.scalars(select(Service.slug).where(
+            Service.status == "live", Service.deleted_at.is_(None), Service.region == get_settings().region)))
+    eng, done = engine(), 0
+    for slug in slugs:
+        try:
+            eng.ensure_network(network_name(slug), _attachments())
+            done += 1
+        except Exception as exc:  # one broken network must not block the others
+            log.warning("gateway re-attach failed for %s: %s", slug, exc)
+    return done
 
 
 def sync_generated_domains() -> int:

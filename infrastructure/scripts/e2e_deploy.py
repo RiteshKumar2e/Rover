@@ -11,6 +11,9 @@ Also exercises stop, start and restart. Prints what actually happened; exits non
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import tempfile
 import secrets
 import atexit
 import subprocess
@@ -25,6 +28,9 @@ p.add_argument("--repo", default="https://github.com/render-examples/express-hel
 p.add_argument("--api-container", default="rover-e2e-api-1")
 p.add_argument("--build-command", default="", help="Saved build command (e.g. 'npm run build'); empty = detected")
 p.add_argument("--expect", default="", help="Text the deployed page must contain")
+p.add_argument("--keep", action="store_true",
+               help="Leave the deployed service running and print its URL (clean up later with --cleanup-only)")
+p.add_argument("--cleanup-only", action="store_true", help="Only delete the e2e test records, then exit")
 args = p.parse_args()
 if ":8000" in args.base or ":5173" in args.base:
     sys.exit("Refusing to run through the developer servers; use the e2e stack on :8090")
@@ -44,17 +50,22 @@ def cleanup() -> None:
         except httpx.HTTPError:
             pass
     script = """
+from sqlalchemy import delete, func, select
 from app.core.db import SessionLocal
 from app.models import User, Organization, OrganizationMember
 with SessionLocal() as db:
     u = db.query(User).filter_by(email='e2e@example.com').one_or_none()
     if u:
         orgs = [m.organization_id for m in db.query(OrganizationMember).filter_by(user_id=u.id)]
-        for o in orgs:
-            db.delete(db.get(Organization, o))
-        db.delete(u)
+        # Only workspaces whose sole member is the e2e user. SQL DELETE: the database cascades to members,
+        # projects, services and deployments (the ORM would try to null organization_members instead).
+        own = [o for o in orgs if db.scalar(select(func.count()).select_from(OrganizationMember)
+                                            .where(OrganizationMember.organization_id == o)) == 1]
+        if own:
+            db.execute(delete(Organization).where(Organization.id.in_(own)))
+        db.execute(delete(User).where(User.id == u.id))
         db.commit()
-        print('removed e2e user and', len(orgs), 'workspace(s)')
+        print('removed e2e user and', len(own), 'workspace(s)')
     else:
         print('no e2e user to remove')
 """
@@ -63,6 +74,18 @@ with SessionLocal() as db:
 
 
 atexit.register(cleanup)
+
+# --keep leaves the service running; this file lets --cleanup-only log in again and delete it later.
+STATE = os.path.join(tempfile.gettempdir(), "rover-e2e-state.json")
+if args.cleanup_only:
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            state = json.load(fh)
+        c.post("/api/auth/login", json={"email": "e2e@example.com", "password": state["password"]})
+        created["service"] = state.get("service")
+    except (OSError, ValueError, KeyError):
+        print("no saved e2e state; removing the test user and workspace only")
+    sys.exit(0)  # atexit cleanup() deletes the service, then the user and workspace
 
 
 def step(msg: str) -> None:
@@ -183,4 +206,11 @@ w = infra["workers"][0] if infra["workers"] else {}
 step(f"infrastructure: db={infra['database']['ok']} queue={infra['queue']['ok']} docker={w.get('docker')} "
      f"service_containers={w.get('service_containers')} tunnels={w.get('tunnel_containers')}")
 print("\nE2E RESULT: PASS" if r else "\nE2E RESULT: FAIL (restart)")
+if args.keep and r:
+    atexit.unregister(cleanup)
+    fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"password": PASSWORD, "service": svc["id"]}, fh)
+    print(f"\nKEPT RUNNING: {s['url']}\n(temporary Cloudflare URL; remove with: "
+          f"python infrastructure/scripts/e2e_deploy.py --cleanup-only)")
 sys.exit(0 if r else 1)

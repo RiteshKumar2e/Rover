@@ -78,6 +78,7 @@ async def reconcile(ctx) -> None:
     await asyncio.to_thread(pipeline.fail_stale_deployments)
     await asyncio.to_thread(pipeline.reconcile_deleted)
     await asyncio.to_thread(pipeline.refresh_tunnels)
+    await asyncio.to_thread(pipeline.reattach_gateway)
 
 
 async def housekeeping(ctx) -> None:

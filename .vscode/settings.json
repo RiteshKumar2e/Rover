@@ -1,0 +1,12 @@
+{
+  // Docker Compose merge tags (used in infrastructure/compose/*.override.yml); without these the YAML
+  // extension marks valid compose files as errors.
+  "yaml.customTags": [
+    "!reset scalar",
+    "!reset sequence",
+    "!reset mapping",
+    "!override scalar",
+    "!override sequence",
+    "!override mapping"
+  ]
+}
