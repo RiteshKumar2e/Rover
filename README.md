@@ -126,13 +126,19 @@ flowchart LR
     V([Visitors]) -- "&lt;service&gt;.riteshkr.xyz" --> CF2[Cloudflare Tunnel]
 
     subgraph Laptop["Windows laptop · Docker Desktop (WSL2)"]
-        FE["frontend<br/>nginx: SPA + /api proxy"]
-        API["api<br/>FastAPI control plane"]
-        R[("redis<br/>build queue")]
-        W["worker<br/>deployment engine"]
-        D{{"Docker Engine<br/>BuildKit"}}
-        T["traefik<br/>gateway"]
-        S["service containers<br/>(hardened)"]
+        direction LR
+        subgraph CP["Control plane · no Docker access"]
+            FE["frontend<br/>nginx: SPA + /api proxy"]
+            API["api<br/>FastAPI control plane"]
+            R[("redis<br/>build queue")]
+        end
+        subgraph RP["Build and runtime plane"]
+            W["worker<br/>deployment engine"]
+            B{{"rover-builder<br/>BuildKit · 3 GB / 2 CPU"}}
+            T["traefik<br/>gateway"]
+            S["service containers<br/>(hardened)"]
+            G["egress-guard<br/>firewall"]
+        end
     end
 
     DB[("Turso (libSQL)<br/>all platform data")]
@@ -141,9 +147,38 @@ flowchart LR
     API --> DB
     API -- enqueue --> R --> W
     W --> DB
-    W --> D --> S
+    W -- build --> B
+    W -- run --> S
     W -- routes --> T
     CF2 --> T --> S
+    G -. "no host / private / metadata" .-> S
+    G -.-> B
+
+    classDef user fill:#f5f5f5,stroke:#666666,color:#333333,stroke-width:2px
+    classDef edge fill:#ffe6cc,stroke:#d79b00,color:#000000,stroke-width:2px
+    classDef app fill:#dae8fc,stroke:#6c8ebf,color:#000000,stroke-width:2px
+    classDef queue fill:#f8cecc,stroke:#b85450,color:#000000,stroke-width:2px
+    classDef data fill:#d5e8d4,stroke:#82b366,color:#000000,stroke-width:2px
+    classDef engine fill:#e1d5e7,stroke:#9673a6,color:#000000,stroke-width:2px
+    classDef build fill:#fff2cc,stroke:#d6b656,color:#000000,stroke-width:2px
+    classDef gateway fill:#b1ddf0,stroke:#10739e,color:#000000,stroke-width:2px
+    classDef svc fill:#d5e8d4,stroke:#82b366,color:#000000,stroke-width:2px
+    classDef guard fill:#f8cecc,stroke:#b85450,color:#000000,stroke-width:2px,stroke-dasharray:4 2
+
+    class U,V user
+    class CF1,CF2 edge
+    class FE,API app
+    class R queue
+    class DB data
+    class W engine
+    class B build
+    class T gateway
+    class S svc
+    class G guard
+
+    style Laptop fill:#fafafa,stroke:#666666,color:#333333,stroke-width:2px
+    style CP fill:#eef4fb,stroke:#6c8ebf,color:#1f4e79,stroke-dasharray:5 5
+    style RP fill:#f5eef8,stroke:#9673a6,color:#5b3a6b,stroke-dasharray:5 5
 ```
 
 The API and worker never talk to each other directly: the API enqueues a job in Redis, and the worker,
@@ -183,6 +218,20 @@ flowchart LR
     D --> E[Start container] --> F{Health check}
     F -- pass --> G[Switch gateway route] --> H[Live at public URL]
     F -- fail --> X[Stop deploy<br/>previous version keeps serving]
+
+    classDef step fill:#dae8fc,stroke:#6c8ebf,color:#000000,stroke-width:2px
+    classDef build fill:#fff2cc,stroke:#d6b656,color:#000000,stroke-width:2px
+    classDef check fill:#ffe6cc,stroke:#d79b00,color:#000000,stroke-width:2px
+    classDef ok fill:#d5e8d4,stroke:#82b366,color:#000000,stroke-width:2px
+    classDef live fill:#82b366,stroke:#4d7a35,color:#ffffff,stroke-width:2px
+    classDef bad fill:#f8cecc,stroke:#b85450,color:#000000,stroke-width:2px
+
+    class A,B,C step
+    class D,E build
+    class F check
+    class G ok
+    class H live
+    class X bad
 ```
 
 Every step is recorded. If a step fails, the deploy stops with a clear reason and **the previous live
