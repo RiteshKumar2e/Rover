@@ -226,8 +226,9 @@ def detect_node(repo: RepoView, pm_hint: str | None = None) -> Detection | None:
         start = _node_run(pm, "start")
     elif server == "next":
         # No start script: run Next's production server directly (honours $PORT), without editing the project.
-        start = {"npm": "npx next start", "yarn": "yarn next start", "pnpm": "pnpm exec next start",
-                 "bun": "bunx next start"}.get(pm, "npx next start")
+        # --no-install: always the project's own next, never a version downloaded at start-up.
+        start = {"npm": "npx --no-install next start", "yarn": "yarn next start", "pnpm": "pnpm exec next start",
+                 "bun": "bunx next start"}.get(pm, "npx --no-install next start")
         notes = ["No \"start\" script in package.json; Rover runs `next start` (server rendering, API routes)"]
     elif pkg.get("main") and repo.exists(pkg["main"]):
         start = f"node {pkg['main']}"
@@ -245,10 +246,8 @@ def detect_node(repo: RepoView, pm_hint: str | None = None) -> Detection | None:
 
 def _workspace_note(workspace_deps: list[str], d: Detection) -> Detection:
     if workspace_deps:
-        d.confidence = "medium" if d.confidence == "high" else d.confidence
-        d.notes.append(f"Depends on workspace packages ({', '.join(workspace_deps[:3])}). Rover builds only this "
-                       "folder; to include them, use the repository root with a filtered build "
-                       f"(e.g. {d.package_manager or 'pnpm'} --filter <app> build)")
+        d.notes.append(f"Depends on workspace packages ({', '.join(workspace_deps[:3])}). Rover installs from the "
+                       "workspace root (its lockfile and packages) and builds and runs this folder")
     return d
 
 
@@ -540,14 +539,82 @@ def has_node_install(command: str) -> bool:
     return bool(_INSTALL_STEP_RE.search(command or ""))
 
 
-def node_build_with_install(build_command: str, detected_build: str | None) -> str | None:
-    """A Node build command that never installs dependencies (``npm run build`` typed into the settings, or
-    an empty one) fails with "<tool>: not found". Returns the command with the detected install step in
-    front, or None when nothing needs to change."""
-    if has_node_install(build_command):
+
+def node_install_command(repo: RepoView, pm_hint: str | None = None) -> tuple[str, str, str | None]:
+    """(package manager, deterministic install command, lockfile or None) for the Node project in ``repo``,
+    from its lockfile / packageManager field. Never mixes package managers."""
+    try:
+        pkg = json.loads(repo.read_text("package.json") or "{}")
+    except json.JSONDecodeError:
+        pkg = {}
+    pm, evidence = _node_pm(repo, pkg)
+    if pm_hint and not evidence:
+        pm = pm_hint
+    lock = next((e for e in evidence if not e.startswith("package.json")), None)
+    return pm, _node_install(pm, repo, pkg), lock
+
+
+def find_js_workspace_root(top: str, folder: str) -> str | None:
+    """The nearest folder above ``folder`` (and not above ``top``) that is a JS workspace root
+    (pnpm-workspace.yaml, or package.json with "workspaces"), or None."""
+    top, cur = os.path.normpath(top), os.path.normpath(folder)
+    while cur != top and cur.startswith(top):
+        cur = os.path.dirname(cur)
+        if os.path.isfile(os.path.join(cur, "pnpm-workspace.yaml")):
+            return cur
+        try:
+            with open(os.path.join(cur, "package.json"), encoding="utf-8") as fh:
+                if json.load(fh).get("workspaces"):
+                    return cur
+        except (OSError, ValueError, AttributeError):
+            pass
+    return None
+
+
+# First word of a build script -> the package that provides that command.
+BUILD_CLIS = {"next": "next", "vite": "vite", "nuxt": "nuxt", "nuxi": "nuxt", "astro": "astro", "remix": "@remix-run/dev",
+              "nest": "@nestjs/cli", "tsc": "typescript", "react-scripts": "react-scripts", "ng": "@angular/cli",
+              "svelte-kit": "@sveltejs/kit", "vue-cli-service": "@vue/cli-service", "parcel": "parcel",
+              "webpack": "webpack", "tsup": "tsup", "turbo": "turbo"}
+
+
+def missing_build_cli(pkg: dict, *workspace_pkgs: dict) -> tuple[str, str] | None:
+    """(command, package) when the build script calls a known CLI whose package is declared nowhere
+    (neither this package.json nor the workspace root's): installing can never provide it."""
+    script = str((pkg.get("scripts") or {}).get("build") or "")
+    m = re.match(r"\s*([A-Za-z@][\w@/.-]*)", script)
+    if not m or m.group(1) not in BUILD_CLIS:
         return None
-    install = (detected_build or "").split("&&")[0].strip()
-    if not has_node_install(install):
-        install = "npm install"
-    build = (build_command or "").strip()
-    return f"{install} && {build}" if build else install
+    package = BUILD_CLIS[m.group(1)]
+    for p in (pkg, *workspace_pkgs):
+        if package in {**(p.get("dependencies") or {}), **(p.get("devDependencies") or {})}:
+            return None
+    return m.group(1), package
+
+
+_NOT_FOUND_RE = re.compile(r"sh: \d+: ([\w@/.-]+): not found")
+
+
+def explain_command_not_found(log_tail: str, *, installed: bool, pkg: dict, workspace_pkgs: tuple[dict, ...] = ()) -> str | None:
+    """Turn `sh: 1: next: not found` (exit 127) into the actual reason."""
+    m = _NOT_FOUND_RE.search(log_tail or "")
+    if not m:
+        return None
+    cmd = m.group(1)
+    package = BUILD_CLIS.get(cmd, cmd)
+    declared = any(package in {**(p.get("dependencies") or {}), **(p.get("devDependencies") or {})}
+                   for p in (pkg, *workspace_pkgs))
+    if not declared:
+        return (f"`{cmd}` is not installed because package.json does not declare `{package}`. Add it "
+                f"(e.g. npm install {package}), commit the updated lockfile and redeploy.")
+    if not installed:
+        return (f"`{cmd}` was not found because dependencies were never installed: the build command has no install "
+                "step. Use e.g. `npm ci && npm run build`, or leave the build command empty to use the detected one.")
+    return (f"`{package}` is declared but `{cmd}` was not found after installing. Check the Root directory (it must be "
+            "the folder with this package.json) and that the lockfile matches package.json.")
+
+
+def node_install_step(build_command: str, install: str) -> str | None:
+    """The install to run before ``build_command``, or None when the build command installs dependencies itself
+    (customer commands are run unchanged)."""
+    return None if has_node_install(build_command) else install

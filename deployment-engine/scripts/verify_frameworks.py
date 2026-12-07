@@ -31,7 +31,9 @@ sys.path.insert(0, str(ROOT))
 from rover_engine.builders.dockerfile_gen import (SPA_SERVER_PATH, SPA_SERVER_SOURCE, BuildSpec,  # noqa: E402
                                                   render_dockerfile)
 from rover_engine.orchestration.docker_runtime import bridge_name  # noqa: E402
-from rover_engine.runtimes.detect import DirectoryRepo, detect, pinned_package_manager  # noqa: E402
+from rover_engine.runtimes.detect import (DirectoryRepo, detect, explain_command_not_found,  # noqa: E402
+                                         find_js_workspace_root, missing_build_cli, node_install_command,
+                                         node_install_step, pinned_package_manager)
 from rover_engine.security.profile import HardeningProfile, ResourceLimits, assert_safe  # noqa: E402
 
 PORT = 10000
@@ -95,6 +97,79 @@ APPS: dict[str, dict[str, str]] = {
                             {"build": "next build", "start": "next start"}),
         "pages/index.js": f"export async function getServerSideProps() {{ return {{ props: {{ t: Date.now() }} }}; }}\n"
                           f"export default function P({{t}}) {{ return <p>{M} next-pages {{t}}</p>; }}\n",
+    },
+    # ---------------- Next.js (deploy failure 2026-12-07: `next: not found`) ----------------
+    "next-npm-runbuild": {  # the failing service: build command typed as just `npm run build`
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "next start"}),
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-npm-runbuild {{Date.now()}}</p>; }}\n",
+        "@lock": "npm", "@build": "npm run build", "@start": "npm start",
+    },
+    "next-devdeps-nodeenv": {  # next in devDependencies + NODE_ENV=production set by the customer
+        "package.json": pkg({"react": "^19.0.0", "react-dom": "^19.0.0"}, {"build": "next build", "start": "next start"},
+                            dev={"next": "^15.1.0"}),
+        "pages/index.js": f"export async function getServerSideProps() {{ return {{ props: {{ t: Date.now() }} }}; }}\nexport default function P({{t}}) {{ return <p>{M} next-devdeps-nodeenv {{t}}</p>; }}\n",
+        "@lock": "npm", "@build": "npm run build", "@env": "NODE_ENV=production",
+    },
+    "next-pnpm": {
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "next start"}, packageManager="pnpm@9.15.0"),
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-pnpm {{Date.now()}}</p>; }}\n",
+        "@lock": "pnpm", "@build": "pnpm run build",
+    },
+    "next-yarn": {
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "next start"}),
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-yarn {{Date.now()}}</p>; }}\n",
+        "@lock": "yarn", "@build": "yarn build",
+    },
+    "next-bun": {
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "next start"}),
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-bun {{Date.now()}}</p>; }}\n",
+        "@lock": "bun", "@build": "bun run build", "@start": "bun run start",
+    },
+    "next-monorepo-pnpm": {  # apps/web uses packages/shared (workspace:*); lockfile only at the root
+        "package.json": pkg({}, {}, packageManager="pnpm@9.15.0"),
+        "pnpm-workspace.yaml": "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
+        "packages/shared/package.json": json.dumps({"name": "@acme/shared", "version": "1.0.0", "main": "index.js"}),
+        "packages/shared/index.js": f"module.exports = {{ label: '{M} next-monorepo' }};\n",
+        "apps/web/package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0",
+                                      "@acme/shared": "workspace:*"}, {"build": "next build", "start": "next start"}),
+        "apps/web/next.config.mjs": "export default { transpilePackages: ['@acme/shared'] };\n",
+        "apps/web/app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "apps/web/app/page.js": "import { label } from '@acme/shared';\nexport const dynamic = 'force-dynamic';\n"
+                                "export default function P() { return <p>{label} {Date.now()}</p>; }\n",
+        "@lock": "pnpm", "@root": "apps/web", "@build": "pnpm run build", "@start": "pnpm start",
+    },
+    "next-missing-dep": {  # invalid on purpose: build script runs next, next declared nowhere
+        "package.json": pkg({"react": "^19.0.0", "react-dom": "^19.0.0"}, {"build": "next build", "start": "next start"}),
+        "app/page.js": "export default function P() { return <p>x</p>; }\n",
+        "@lock": "npm", "@build": "npm run build", "@reject": "does not declare `next`",
+    },
+    "next-standalone": {  # output: 'standalone' set by the customer; Rover still runs the full app
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "next start"}),
+        "next.config.mjs": "export default { output: 'standalone' };\n",
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-standalone {{Date.now()}}</p>; }}\n",
+        "@lock": "npm",
+    },
+    "next-custom-server": {  # start script runs the customer's own server.js around next()
+        "package.json": pkg({"next": "^15.1.0", "react": "^19.0.0", "react-dom": "^19.0.0"},
+                            {"build": "next build", "start": "node server.js"}),
+        "server.js": "const http = require('http'); const next = require('next');\n"
+                     "const app = next({ dev: false }); const handle = app.getRequestHandler();\n"
+                     "app.prepare().then(() => { const s = http.createServer((q, r) => handle(q, r))"
+                     ".listen(process.env.PORT || 3000, '0.0.0.0');\n"
+                     "  process.on('SIGTERM', () => s.close(() => process.exit(0))); });\n",
+        "app/layout.js": "export default function L({children}) { return <html><body>{children}</body></html>; }\n",
+        "app/page.js": f"export const dynamic = 'force-dynamic';\nexport default function P() {{ return <p>{M} next-custom-server {{Date.now()}}</p>; }}\n",
+        "@lock": "npm",
     },
     "nuxt": {
         "package.json": pkg({"nuxt": "^3.15.0", "vue": "^3.5.13"}, {"build": "nuxt build", "start": "node .output/server/index.mjs"}),
@@ -217,6 +292,8 @@ def write_app(name: str, dest: Path) -> None:
         if rel == "@lock":
             lock = content
             continue
+        if rel.startswith("@"):
+            continue
         p = dest / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
@@ -250,6 +327,9 @@ def verify(name: str) -> dict:
         if name not in FIXTURE_APPS:
             ctx.mkdir()
         write_app(name, ctx)
+        meta = APPS.get(name, {})
+        top = ctx
+        ctx = top / meta["@root"] if meta.get("@root") else top
         repo = DirectoryRepo(str(ctx))
         d = detect(repo)
         if d is None:
@@ -261,14 +341,35 @@ def verify(name: str) -> dict:
             res.update(status="UNSUPPORTED", stage="detect", error=" ".join(d.notes))
             return res
         res["stage"] = "dockerfile"
-        spec = BuildSpec(runtime=d.runtime, build_command=d.build_command, start_command=d.start_command,
+        build_command = meta.get("@build", d.build_command)
+        start_command = meta.get("@start", d.start_command)
+        install_command, app_dir, build_ctx = "", "", ctx
+        if d.runtime == "node":  # same steps as backend/app/workers/pipeline.py
+            ws_root = find_js_workspace_root(str(top), str(ctx))
+            if ws_root:
+                build_ctx, app_dir = Path(ws_root), ctx.relative_to(ws_root).as_posix()
+            pm, install, lockfile = node_install_command(DirectoryRepo(str(build_ctx)))
+            install_command = node_install_step(build_command, install) or ""
+            app_pkg = json.loads((ctx / "package.json").read_text(encoding="utf-8"))
+            ws_pkgs = (json.loads((build_ctx / "package.json").read_text(encoding="utf-8")),) if ws_root else ()
+            missing = missing_build_cli(app_pkg, *ws_pkgs)
+            res.update(install=install_command or "by build command", lockfile=lockfile, app_dir=app_dir,
+                       build=build_command, start=start_command)
+            if missing:
+                res.update(stage="preflight", error=f"build script runs `{missing[0]}`; package.json does not declare `{missing[1]}`")
+                if meta.get("@reject") and meta["@reject"] in res["error"]:
+                    res["status"] = "PASS (rejected)"
+                return res
+        spec = BuildSpec(runtime=d.runtime, build_command=build_command, start_command=start_command,
                          publish_directory=d.publish_directory, language_version=d.language_version, port=PORT,
-                         package_manager=pinned_package_manager(repo), cache_key="fwverify")
+                         package_manager=pinned_package_manager(DirectoryRepo(str(build_ctx))), cache_key="fwverify",
+                         install_command=install_command, app_dir=app_dir)
         (tmp / "Dockerfile.rover").write_text(render_dockerfile(spec), encoding="utf-8")
-        if SPA_SERVER_PATH in (d.start_command or ""):
+        if SPA_SERVER_PATH in (start_command or ""):
             (ctx / ".rover").mkdir(exist_ok=True)
             (ctx / SPA_SERVER_PATH).write_text(SPA_SERVER_SOURCE, encoding="utf-8")
-        (tmp / "build.env").write_text("export SAMPLE_BUILD_VAR='1'\n", encoding="utf-8")
+        extra_env = "".join(f"export {kv.split('=', 1)[0]}='{kv.split('=', 1)[1]}'\n" for kv in meta.get("@env", "").split() if "=" in kv)
+        (tmp / "build.env").write_text("export SAMPLE_BUILD_VAR='1'\n" + extra_env, encoding="utf-8")
 
         res["stage"] = "build"
         t0 = time.monotonic()
@@ -276,18 +377,23 @@ def verify(name: str) -> dict:
         builder = os.environ.get("FWVERIFY_BUILDER")
         build_cmd = ["docker", "buildx", "build", "--builder", builder, "--load"] if builder else ["docker", "build"]
         b = sh([*build_cmd, "--progress=plain", "-f", str(tmp / "Dockerfile.rover"), "-t", tag,
-                "--label", "rover.fwverify=true", "--secret", f"id=rover_env,src={tmp / 'build.env'}", str(ctx)],
+                "--label", "rover.fwverify=true", "--secret", f"id=rover_env,src={tmp / 'build.env'}", str(build_ctx)],
                timeout=1800)
         res["build_seconds"] = round(time.monotonic() - t0)
         if b.returncode:
             res["error"] = b.stdout[-1500:] + b.stderr[-1500:]
+            if d.runtime == "node":
+                hint = explain_command_not_found(b.stdout[-6000:] + b.stderr[-6000:], installed=True,
+                                                 pkg=json.loads((ctx / "package.json").read_text(encoding="utf-8")))
+                if hint:
+                    res["error"] = "Rover: " + hint + "\n" + res["error"]
             return res
         res["image_mb"] = round(int(sh(["docker", "image", "inspect", "-f", "{{.Size}}", tag]).stdout.strip() or 0) / 1e6)
 
         res["stage"] = "run"
         profile = HardeningProfile(limits=ResourceLimits(memory_mb=512, cpu_millicores=1000), network=NET)
-        if d.framework == "next" and SPA_SERVER_PATH not in (d.start_command or ""):
-            profile.tmpfs_paths = ("/tmp", "/app/.next/cache")  # same as the pipeline
+        if d.framework == "next" and SPA_SERVER_PATH not in (start_command or ""):
+            profile.tmpfs_paths = ("/tmp", f"/app/{app_dir}/.next/cache" if app_dir else "/app/.next/cache")  # as the pipeline
         args = ["docker", "run", "-d", "--name", cname, "-e", f"PORT={PORT}", "-p", f"127.0.0.1::{PORT}",
                 *profile.run_args(), tag]
         assert_safe(args)

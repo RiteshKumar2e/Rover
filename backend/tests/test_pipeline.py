@@ -401,7 +401,59 @@ def test_node_build_command_without_install_installs_dependencies_first(user, jo
     monkeypatch.setattr(pipeline, "render_dockerfile", lambda spec: written.setdefault("df", real_render(spec)))
     svc_id, dep_id = _queued(user, jobs, runtime="node", build_command="npm run build", start_command="npm start")
     assert pipeline.build_and_deploy(dep_id) == "live"
-    assert "npm install && npm run build" in written["df"]
+    df = written["df"].splitlines()
+    install = next(i for i, ln in enumerate(df) if "npm install" in ln)
+    assert install < next(i for i, ln in enumerate(df) if "npm run build" in ln)
     with SessionLocal() as db:
         msgs = [ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id)]
     assert any("does not install dependencies" in m for m in msgs)
+    assert any("package manager npm" in m and "install: npm install" in m for m in msgs)
+
+
+def test_monorepo_member_is_built_from_the_workspace_root(user, jobs, docker, monkeypatch):
+    """apps/web of a pnpm workspace: install at the root (lockfile, packages/*), build and run in apps/web."""
+    written = {}
+    real_render = pipeline.render_dockerfile
+    monkeypatch.setattr(pipeline, "render_dockerfile", lambda spec: written.setdefault("df", real_render(spec)))
+    svc_id, dep_id = _queued(user, jobs, runtime="node", root_directory="apps/web", build_command="pnpm run build",
+                             start_command="pnpm start")
+    real = docker.run
+
+    def clone_workspace(args, **kw):
+        res = real(args, **kw)
+        if args[0] == "git" and "clone" in args:
+            root = args[-1]
+            os.makedirs(os.path.join(root, "apps", "web"), exist_ok=True)
+            Path(root, "pnpm-workspace.yaml").write_text("packages: ['apps/*']\n")
+            Path(root, "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+            Path(root, "package.json").write_text(json.dumps({"private": True, "packageManager": "pnpm@9.15.0"}))
+            Path(root, "apps", "web", "package.json").write_text(json.dumps(
+                {"scripts": {"build": "next build", "start": "next start"}, "dependencies": {"next": "15"}}))
+        return res
+    docker.run = clone_workspace
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    df = written["df"].splitlines()
+    assert any("pnpm install --frozen-lockfile" in ln for ln in df)  # pnpm version: corepack, from the root's pin
+    assert df.index("WORKDIR /app/apps/web") < next(i for i, ln in enumerate(df) if "pnpm run build" in ln)
+    build = next(c for c in docker.calls if c[:2] == ["docker", "build"])
+    assert not build[-1].replace("\\", "/").endswith("apps/web")  # context = workspace root
+    assert any(a.startswith("--tmpfs=/app/apps/web/.next/cache") for a in docker.run_args())
+    with SessionLocal() as db:
+        assert db.get(Deployment, dep_id).config_snapshot["app_dir"] == "apps/web"
+
+
+def test_build_script_tool_that_is_not_declared_fails_before_building(user, jobs, docker):
+    svc_id, dep_id = _queued(user, jobs, runtime="node", build_command="npm run build")
+    real = docker.run
+
+    def clone_without_next(args, **kw):
+        res = real(args, **kw)
+        if args[0] == "git" and "clone" in args:
+            Path(args[-1], "package.json").write_text(json.dumps(
+                {"scripts": {"build": "next build", "start": "next start"}, "dependencies": {"react": "19"}}))
+        return res
+    docker.run = clone_without_next
+    assert pipeline.build_and_deploy(dep_id) == "failed"
+    assert not any(c[:2] == ["docker", "build"] for c in docker.calls)  # no doomed image build
+    with SessionLocal() as db:
+        assert "does not declare `next`" in db.get(Deployment, dep_id).error_message

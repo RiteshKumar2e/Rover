@@ -5,6 +5,7 @@ containers; this process orchestrates them and reports state back to the control
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -12,6 +13,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections import deque
 from datetime import timedelta
 from pathlib import Path
 
@@ -35,8 +37,9 @@ from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, 
 from rover_engine.routing.traefik import dynamic_config, redirect_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtime.docker_adapter import probe_http
-from rover_engine.runtimes.detect import (DirectoryRepo, detect, detect_for_runtime, node_build_with_install,
-                                         pinned_package_manager)
+from rover_engine.runtimes.detect import (DirectoryRepo, detect, detect_for_runtime, explain_command_not_found,
+                                         find_js_workspace_root, missing_build_cli, node_install_command,
+                                         node_install_step, pinned_package_manager)
 from rover_engine.runtimes.resolve import resolve
 from rover_engine.security.profile import HardeningProfile, ResourceLimits
 
@@ -126,6 +129,15 @@ def write_route(svc_slug: str, hostnames: list[str], upstream: str | None) -> No
     tmp = routes / f".{svc_slug}.yml.tmp"
     tmp.write_text(content, encoding="utf-8")
     os.replace(tmp, target)  # atomic: Traefik never sees a half-written file
+
+
+def _read_json(folder: str | None, name: str) -> dict:
+    try:
+        with open(os.path.join(folder or "", name), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def http_health(host: str, port: int, path: str) -> tuple[bool, str]:
@@ -287,6 +299,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             build_log.step(f"Checked out commit {sha[:12]}")
 
             context = os.path.normpath(os.path.join(checkout_dir, snapshot.get("root_directory") or ""))
+            build_context = context  # a monorepo member is built from its workspace root (see below)
             if not context.startswith(os.path.normpath(checkout_dir)) or not os.path.isdir(context):
                 raise RuntimeError(f"Root directory '{snapshot.get('root_directory')}' not found in repository")
             root_dir = (snapshot.get("root_directory") or "").strip("/")
@@ -336,19 +349,45 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 if not dockerfile.startswith(context) or not os.path.isfile(dockerfile):
                     raise RuntimeError(f"Dockerfile '{snapshot.get('dockerfile_path')}' not found")
             else:
+                install_cmd, app_dir, pm_repo = "", "", repo_view
                 if runtime == "node":
-                    fixed = node_build_with_install(snapshot.get("build_command") or "",
-                                                    detected.build_command if detected and detected.runtime == "node" else None)
-                    if fixed:
-                        build_log.step(f"The build command does not install dependencies; running {fixed.split(' && ')[0]!r} "
-                                       "first. Add it to the build command in the service settings to silence this.", "warn")
-                        snapshot["build_command"] = fixed
+                    # A workspace member (apps/web of a pnpm/npm/yarn monorepo) needs the workspace root's
+                    # lockfile and packages/*: build from the root, run in the member folder.
+                    ws_root = find_js_workspace_root(checkout_dir, context)
+                    install_root = ws_root or context
+                    if ws_root:
+                        build_context = ws_root
+                        app_dir = os.path.relpath(context, ws_root).replace(os.sep, "/")
+                    pm_repo = DirectoryRepo(install_root)  # a workspace pins its package manager at the root
+                    pm, install, lockfile = node_install_command(pm_repo)
+                    build_cmd = snapshot.get("build_command") or ""
+                    install_cmd = node_install_step(build_cmd, install) or ""
+                    pkg, ws_pkgs = _read_json(context, "package.json"), ((_read_json(ws_root, "package.json"),) if ws_root else ())
+                    runs_build_script = bool(re.search(r"\b(npm\s+run|pnpm(\s+run)?|yarn(\s+run)?|bun\s+run)\s+build\b", build_cmd))
+                    missing = missing_build_cli(pkg, *ws_pkgs) if runs_build_script else None
+                    if missing:
+                        raise RuntimeError(f"The build script runs `{missing[0]}`, but package.json does not declare "
+                                           f"`{missing[1]}` in dependencies or devDependencies, so no install can provide it. "
+                                           f"Add it (e.g. npm install {missing[1]}), commit the lockfile and redeploy.")
+                    build_log.step(
+                        f"Node.js build: framework {detected.framework if detected and detected.framework else 'none detected'}; "
+                        f"package manager {pm} ({lockfile or 'no lockfile'})"
+                        + (f"; workspace root {os.path.relpath(ws_root, checkout_dir).replace(os.sep, '/')}, app {app_dir}" if ws_root else "")
+                        + f"; install: {install_cmd or 'by the build command'}; build: {build_cmd or 'none'}; "
+                        f"start: {snapshot.get('start_command') or 'npm start'}")
+                    if install_cmd and build_cmd:
+                        build_log.step(f"The build command does not install dependencies, so Rover runs `{install_cmd}` first.")
+                    if (env.get("NODE_ENV") or "").lower() == "production" and not install_cmd:
+                        build_log.step("NODE_ENV=production is set for the build: your build command's install will skip "
+                                       "devDependencies (TypeScript, bundlers). Remove it from build-time variables, or "
+                                       "leave the install to Rover.", "warn")
                 spec = BuildSpec(runtime=runtime, build_command=snapshot.get("build_command") or "",
                                  start_command=snapshot.get("start_command") or "",
                                  publish_directory=snapshot.get("publish_directory") or "",
                                  language_version=detected.language_version if detected and detected.runtime == runtime else None,
-                                 port=port, package_manager=pinned_package_manager(repo_view),
-                                 cache_key=org_id)
+                                 port=port, package_manager=pinned_package_manager(pm_repo),
+                                 cache_key=org_id, install_command=install_cmd, app_dir=app_dir)
+                snapshot["app_dir"] = app_dir
                 dockerfile = os.path.join(workdir, "Dockerfile.rover")
                 Path(dockerfile).write_text(render_dockerfile(spec), encoding="utf-8")
                 if SPA_SERVER_PATH in (snapshot.get("start_command") or ""):
@@ -374,10 +413,25 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 while not _BUILD_SLOTS.acquire(timeout=5):
                     if should_cancel():
                         raise DeployCancelled()
+            tail: deque[str] = deque(maxlen=80)
+
+            def build_line_sink(line: str) -> None:
+                tail.append(line)
+                build_log(line)
+
             try:
                 build_started = time.monotonic()
-                eng.build_image(context, dockerfile, image_ref, on_line=build_log, build_env_file=env_file,
+                eng.build_image(build_context, dockerfile, image_ref, on_line=build_line_sink, build_env_file=env_file,
                                 timeout=remaining, should_cancel=should_cancel)
+            except RuntimeError:
+                if runtime == "node":
+                    hint = explain_command_not_found("\n".join(tail), installed=bool(install_cmd) or bool(
+                        re.search(r"(npm\s+(ci|i|install)|pnpm\s+(i|install)|yarn|bun\s+(i|install))", snapshot.get("build_command") or "")),
+                        pkg=_read_json(context, "package.json"),
+                        workspace_pkgs=(_read_json(build_context, "package.json"),) if build_context != context else ())
+                    if hint:
+                        build_log.step(hint, "error")
+                raise
             finally:
                 _BUILD_SLOTS.release()
             build_log.flush()
@@ -401,7 +455,8 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             profile.tmpfs_paths = ("/tmp", "/var/cache/nginx", "/var/run")
         elif (snapshot.get("detection") or {}).get("framework") == "next" and SPA_SERVER_PATH not in (snapshot.get("start_command") or ""):
             # next start writes its image-optimization and ISR cache here; the root filesystem is read-only.
-            profile.tmpfs_paths = ("/tmp", "/app/.next/cache")
+            app_dir = (snapshot.get("app_dir") or "").strip("/")  # monorepo member: the app runs in /app/<app_dir>
+            profile.tmpfs_paths = ("/tmp", f"/app/{app_dir}/.next/cache" if app_dir else "/app/.next/cache")
         eng.ensure_network(network, _attachments())
         eng.remove_container(new_container)
         run_env = {**env, "PORT": str(port), "ROVER_SERVICE": slug, "ROVER_DEPLOYMENT_ID": deployment_id}

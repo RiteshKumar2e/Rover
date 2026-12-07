@@ -37,6 +37,12 @@ class BuildSpec:
     package_manager: str | None = None
     # Scopes the package-download caches (BuildKit cache mounts) so tenants never share them.
     cache_key: str | None = None
+    # Node: dependency install run as its own step before the build command (from the lockfile's package
+    # manager), when the build command does not install them itself. Empty = the build command does it.
+    install_command: str = ""
+    # Node workspace (monorepo) member: the build context is the workspace root, dependencies are installed
+    # there, and the build and the running app use this sub-folder (e.g. "apps/web").
+    app_dir: str = ""
 
 
 def _check_command(name: str, cmd: str) -> None:
@@ -83,7 +89,7 @@ def _node_toolchain(spec: BuildSpec) -> list[str]:
 
 
 def _uses_bun(spec: BuildSpec) -> bool:
-    return any(re.match(r"\s*bunx?(\s|$)", part) for cmd in (spec.build_command, spec.start_command)
+    return any(re.match(r"\s*bunx?(\s|$)", part) for cmd in (spec.install_command, spec.build_command, spec.start_command)
                for part in re.split(r"&&|;|\|\|", cmd or ""))
 
 
@@ -106,9 +112,16 @@ def _safe_relpath(path: str) -> str:
     return p
 
 
+# A customer env var like NODE_ENV=production would make every package manager skip devDependencies
+# (next, typescript, vite, tailwind...) during the install, and the build then fails with "<tool>: not found".
+_INSTALL_ENV_RESET = ("unset NODE_ENV NPM_CONFIG_PRODUCTION npm_config_production NPM_CONFIG_OMIT npm_config_omit "
+                      "YARN_PRODUCTION yarn_production; ")
+
+
 def render_dockerfile(spec: BuildSpec) -> str:
     _check_command("Build command", spec.build_command)
     _check_command("Start command", spec.start_command)
+    _check_command("Install command", spec.install_command)
 
     if spec.runtime == "node":
         node = _major(spec.language_version, DEFAULT_NODE, r"\d+")
@@ -125,8 +138,14 @@ def render_dockerfile(spec: BuildSpec) -> str:
             "COPY --chown=rover:rover . .",
             "USER rover",
         ]
+        caches = _node_caches(spec, "/home/rover", RUNTIME_UID)
+        if spec.install_command:
+            # Installed at /app: the project root, or the workspace root for a monorepo member.
+            lines.append(_with_build_env(_INSTALL_ENV_RESET + spec.install_command, caches, RUNTIME_UID))
+        if spec.app_dir:
+            lines.append(f"WORKDIR /app/{_safe_relpath(spec.app_dir)}")
         if spec.build_command:
-            lines.append(_with_build_env(spec.build_command, _node_caches(spec, "/home/rover", RUNTIME_UID), RUNTIME_UID))
+            lines.append(_with_build_env(spec.build_command, caches, RUNTIME_UID))
         # Only for the running app: during the build it would make npm/pnpm/yarn skip devDependencies
         # (TypeScript, Tailwind, bundlers) that most build scripts need.
         lines += ["ENV NODE_ENV=production", f"ENV PORT={spec.port}", f"EXPOSE {spec.port}",

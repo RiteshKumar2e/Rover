@@ -24,8 +24,10 @@ Ranking favours the repository root, high confidence, a start command, a known f
 conventional app folders (`apps/*`, `services/*`, `api`, `web`, …). It ranks down shared-library
 folders (`packages/*`, `libs/*`) and a workspace root that has no start command of its own.
 pnpm, npm workspaces, Turborepo, Nx and Lerna are recognised. Workspace members inherit the
-workspace's package manager. A member that depends on `workspace:` packages is flagged, because
-Rover builds only the chosen folder.
+workspace's package manager. When the Root directory is a workspace member (for example `apps/web`
+next to `pnpm-workspace.yaml`), Rover builds from the workspace root: dependencies are installed there
+from the root lockfile (so `workspace:` packages resolve), then the build and the running app use the
+member folder.
 
 ## Detection
 Each suggestion lists its **evidence** (the files it was based on), a **confidence**
@@ -34,6 +36,15 @@ Each suggestion lists its **evidence** (the files it was based on), a **confiden
 | Runtime | Evidence | Build | Start |
 |---|---|---|---|
 | Node.js | `package.json` + lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock[b]`) or `packageManager` | `<pm> install` (frozen when a lockfile exists) + `build` script | `start` script, `main`, or `server.js`/`index.js` |
+
+**Node.js dependency install.** If the build command does not install dependencies itself (for example
+just `npm run build`, or empty), Rover runs the lockfile's install first as its own step: `npm ci`,
+`pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile` / `--immutable`, or
+`bun install --frozen-lockfile` (`<pm> install` without a lockfile). That step always includes
+devDependencies, even when `NODE_ENV=production` is set as a build variable, because build tools
+(`next`, `vite`, `typescript`) usually live there. A build command that installs on its own is run
+unchanged. A build script that calls a tool its package.json never declares (for example `next build`
+without `next`) fails before the image build with the package to add.
 | Static | Vite, CRA, Angular, Astro, SvelteKit, Vue CLI, Parcel without a server, or a plain `index.html` | build script | served by nginx from the publish directory |
 | Python | `requirements.txt`, `uv.lock`, `poetry.lock`, `Pipfile`, `pyproject.toml` | pip / uv export / poetry export / pipenv | FastAPI → uvicorn, Flask → gunicorn, Django → gunicorn `<settings>.wsgi` (the app object is found in the code) |
 | Go | `go.mod` (+ `main.go` at root or `cmd/*`) | `go build -o /app/server <pkg>` | `/app/server` |

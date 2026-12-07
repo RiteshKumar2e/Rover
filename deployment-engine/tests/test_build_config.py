@@ -160,11 +160,13 @@ def test_monorepo_candidates_and_ranking():
     assert web.detection.build_command == "pnpm install && pnpm run build" and web.detection.package_manager == "pnpm"
 
 
-def test_workspace_dependency_is_flagged():
+def test_workspace_dependency_is_explained_and_supported():
     repo = DictRepo({"pnpm-workspace.yaml": "", "package.json": pkg(),
                      "apps/web/package.json": pkg({"@acme/ui": "workspace:*", "express": "4"}, {"start": "node s.js"})})
     web = next(c for c in inspect(repo).candidates if c.root == "apps/web")
-    assert web.detection.confidence == "medium" and "@acme/ui" in web.detection.notes[-1]
+    note = web.detection.notes[-1]
+    # Built from the workspace root now (pipeline), so no longer a reason to lower confidence.
+    assert web.detection.confidence == "high" and "@acme/ui" in note and "workspace root" in note
 
 
 def test_files_to_read_is_bounded_and_skips_ignored():
@@ -242,17 +244,60 @@ def test_pipenv_without_lockfile_does_not_use_deploy():
     assert "--deploy" in locked.build_command
 
 
-def test_node_build_without_install_gets_the_detected_install_step():
-    """A build command of just `npm run build` failed with `next: not found` (dependencies never installed)."""
-    from rover_engine.runtimes.detect import has_node_install, node_build_with_install
 
-    assert node_build_with_install("npm run build", "npm ci && npm run build") == "npm ci && npm run build"
-    assert node_build_with_install("pnpm build", "pnpm install --frozen-lockfile && pnpm run build") == \
-        "pnpm install --frozen-lockfile && pnpm build"
-    assert node_build_with_install("", "yarn install --frozen-lockfile && yarn build") == "yarn install --frozen-lockfile"
-    assert node_build_with_install("next build", None) == "npm install && next build"
+def test_node_install_step_runs_before_a_build_command_without_one():
+    """`npm run build` alone failed with `next: not found`: nothing ever installed node_modules."""
+    from rover_engine.runtimes.detect import has_node_install, node_install_step
+
+    assert node_install_step("npm run build", "npm ci") == "npm ci"
+    assert node_install_step("", "pnpm install --frozen-lockfile") == "pnpm install --frozen-lockfile"
     for already in ("npm ci && npm run build", "npm install", "npm i && vite build", "yarn && yarn build",
                     "yarn install --immutable && yarn build", "pnpm i && pnpm build", "bun install && bun run build"):
-        assert has_node_install(already) and node_build_with_install(already, "npm ci") is None
+        assert has_node_install(already) and node_install_step(already, "npm ci") is None  # customer command kept
     assert not has_node_install("npm run install-hooks && npm run build")  # a script name is not an install
     assert not has_node_install("npm run build") and not has_node_install("yarn build")
+
+
+def test_node_dockerfile_installs_in_its_own_step_with_dev_dependencies():
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build", start_command="npm start",
+                                     install_command="npm ci", cache_key="org1"))
+    lines = df.splitlines()
+    install = next(i for i, ln in enumerate(lines) if "npm ci" in ln)
+    build = next(i for i, ln in enumerate(lines) if "npm run build" in ln)
+    assert install < build < next(i for i, ln in enumerate(lines) if ln == "ENV NODE_ENV=production")
+    assert "unset NODE_ENV" in lines[install]  # a customer NODE_ENV=production must not drop devDependencies
+    assert "unset NODE_ENV" not in lines[build]  # the customer's build still sees their variables
+
+
+def test_monorepo_member_builds_from_the_workspace_root(tmp_path):
+    import json
+
+    from rover_engine.runtimes.detect import DirectoryRepo, find_js_workspace_root, node_install_command
+
+    (tmp_path / "apps" / "web").mkdir(parents=True)
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages: ['apps/*', 'packages/*']\n")
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    (tmp_path / "package.json").write_text(json.dumps({"private": True}))
+    (tmp_path / "apps" / "web" / "package.json").write_text(json.dumps({"dependencies": {"next": "15"}}))
+    root = find_js_workspace_root(str(tmp_path), str(tmp_path / "apps" / "web"))
+    assert root == str(tmp_path)
+    assert node_install_command(DirectoryRepo(root)) == ("pnpm", "pnpm install --frozen-lockfile", "pnpm-lock.yaml")
+    assert find_js_workspace_root(str(tmp_path), str(tmp_path)) is None  # the root itself is not a member
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="pnpm run build", start_command="pnpm start",
+                                     install_command="pnpm install --frozen-lockfile", app_dir="apps/web"))
+    lines = df.splitlines()
+    assert lines.index("WORKDIR /app/apps/web") > next(i for i, ln in enumerate(lines) if "pnpm install" in ln)
+
+
+def test_missing_framework_dependency_is_reported_not_installed():
+    from rover_engine.runtimes.detect import explain_command_not_found, missing_build_cli
+
+    pkg = {"scripts": {"build": "next build"}, "dependencies": {"react": "19"}}
+    assert missing_build_cli(pkg) == ("next", "next")
+    assert missing_build_cli(pkg, {"devDependencies": {"next": "15"}}) is None  # declared at the workspace root
+    assert missing_build_cli({"scripts": {"build": "node build.js"}}) is None
+    log = "#13 2.045 sh: 1: next: not found"
+    assert "does not declare `next`" in explain_command_not_found(log, installed=True, pkg=pkg)
+    ok_pkg = {"dependencies": {"next": "15"}}
+    assert "never installed" in explain_command_not_found(log, installed=False, pkg=ok_pkg)
+    assert "Root directory" in explain_command_not_found(log, installed=True, pkg=ok_pkg)

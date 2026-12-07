@@ -23,6 +23,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--base", default="http://127.0.0.1:8090")
 p.add_argument("--repo", default="https://github.com/render-examples/express-hello-world")
 p.add_argument("--api-container", default="rover-e2e-api-1")
+p.add_argument("--build-command", default="", help="Saved build command (e.g. 'npm run build'); empty = detected")
+p.add_argument("--expect", default="", help="Text the deployed page must contain")
 args = p.parse_args()
 if ":8000" in args.base or ":5173" in args.base:
     sys.exit("Refusing to run through the developer servers; use the e2e stack on :8090")
@@ -104,6 +106,7 @@ project = must(c.post(f"/api/orgs/{org}/projects", json={"name": "E2E"}), 201)
 svc = must(c.post("/api/services", json={
     "project_id": project["id"], "name": f"e2e-hello-{int(time.time()) % 100000}", "region": regions["default_region"],
     "source": {"type": "public_git", "repo_url": args.repo, "branch": "main"}, "runtime": "auto", "deploy_now": True,
+    **({"build_command": args.build_command} if args.build_command else {}),
     "env_vars": [{"key": "GREETING", "value": "from-rover-e2e", "is_secret": False}],
 }), 201)
 created["service"] = svc["id"]
@@ -141,6 +144,8 @@ r = public_get(url)
 if r is None:
     sys.exit(f"FAILED {url} did not answer 200 through Cloudflare")
 step(f"PUBLIC OK: GET {url} -> {r.status_code}, {len(r.content)} bytes: {r.text[:80]!r}")
+if args.expect and args.expect not in r.text:
+    sys.exit(f"FAILED the page does not contain {args.expect!r}")
 
 step("stop service")
 must(c.post(f"/api/services/{svc['id']}/stop"), 202)
