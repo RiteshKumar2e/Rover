@@ -216,6 +216,23 @@ def test_open_log_stream_closes_after_logout(user, jobs, monkeypatch):
         assert exc.value.code == 4401
 
 
+def test_log_stream_delivers_lines_with_timestamps(user, jobs):
+    """Regression: send_json can't encode datetime; the stream crashed on the first real log line."""
+    from app.models import LogLine
+    from tests.conftest import service_payload
+
+    c = user["client"]
+    p = make_project(c, user["org_id"])
+    sid = c.post("/api/services", json=service_payload(p["id"])).json()["id"]
+    with SessionLocal() as db:
+        db.add(LogLine(service_id=sid, stream="build", level="info", message="Step 1/3"))
+        db.commit()
+    with c.websocket_connect(f"/api/services/{sid}/logs/ws?stream=build") as ws:
+        msg = ws.receive_json()
+    assert msg["type"] == "lines" and msg["lines"][0]["message"] == "Step 1/3"
+    assert isinstance(msg["lines"][0]["ts"], str) and msg["lines"][0]["ts"][:2] == "20"
+
+
 def test_log_stream_refuses_foreign_origin_and_outsiders(alice_world):
     from starlette.websockets import WebSocketDisconnect
 

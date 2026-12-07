@@ -5,6 +5,7 @@ import re
 import time
 from datetime import timedelta
 
+from fastapi.encoders import jsonable_encoder
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
@@ -412,7 +413,8 @@ def _poll_lines(service_id: str, stream: str, deployment_id: str | None, after: 
     with SessionLocal() as db:
         rows = db.scalars(_log_query(service_id, stream, deployment_id, after, None, None)
                           .order_by(LogLine.id).limit(500)).all()
-        return [_line(r) for r in rows]
+        # Same encoding as the REST log endpoint (datetimes as ISO 8601); send_json can't serialise datetime.
+        return jsonable_encoder([_line(r) for r in rows])
 
 
 @router.websocket("/services/{service_id}/logs/ws")
