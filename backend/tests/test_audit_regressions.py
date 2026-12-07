@@ -299,3 +299,19 @@ def test_password_guessing_is_capped_per_account_across_ips(client, monkeypatch)
     r = client.post("/api/auth/login", json={"email": "Victim@example.com", "password": TEST_PASSWORD})
     assert r.status_code == 429
     assert client.post("/api/auth/login", json={"email": "bystander@example.com", "password": TEST_PASSWORD}).status_code == 200
+
+
+def test_worker_writes_and_removes_the_www_redirect(tmp_path, monkeypatch):
+    """www.<domain> got Traefik's bare 404; the worker now writes a redirect route from PLATFORM_REDIRECTS."""
+    from app.core.config import get_settings
+    from app.workers import pipeline
+
+    s = get_settings()
+    monkeypatch.setattr(s, "traefik_routes_dir", str(tmp_path))
+    monkeypatch.setattr(s, "platform_redirects", "www.example.com=https://rover.example.com, bad")
+    assert pipeline.write_platform_redirects() == 1
+    text = (tmp_path / pipeline.PLATFORM_REDIRECTS_FILE).read_text()
+    assert "Host(`www.example.com`)" in text and "https://rover.example.com${1}" in text
+    monkeypatch.setattr(s, "platform_redirects", "")
+    assert pipeline.write_platform_redirects() == 0
+    assert not (tmp_path / pipeline.PLATFORM_REDIRECTS_FILE).exists()

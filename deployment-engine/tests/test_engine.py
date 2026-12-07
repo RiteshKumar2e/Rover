@@ -257,3 +257,20 @@ def test_existing_builder_is_reused_and_default_builder_is_unchanged():
     DockerEngine(runner).build_image("/ctx", "Dockerfile", "rover/api:1", on_line=print, build_env_file=None,
                                      timeout=60)
     assert runner.calls == [runner.calls[0]] and runner.calls[0][1] == "build"
+
+
+def test_platform_redirects_send_www_to_the_dashboard_and_reject_bad_input():
+    import pytest
+    import yaml
+
+    from rover_engine.routing.traefik import redirect_config
+
+    cfg = yaml.safe_load(redirect_config({"WWW.example.com": "https://rover.example.com/"}))
+    router = cfg["http"]["routers"]["platform-redirect-0"]
+    mw = cfg["http"]["middlewares"]["platform-redirect-0"]["redirectRegex"]
+    assert router["rule"] == "Host(`www.example.com`)" and router["service"] == "noop@internal"
+    assert mw["replacement"] == "https://rover.example.com${1}" and mw["permanent"] is True
+    for bad in ({"www.example.com": "javascript:alert(1)"}, {"www.example.com": "https://x.com/\"\n  evil: 1"},
+                {"bad host`)": "https://rover.example.com"}):
+        with pytest.raises(ValueError):
+            redirect_config(bad)

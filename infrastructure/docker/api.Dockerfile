@@ -21,5 +21,8 @@ EXPOSE 8000
 # container's 2-CPU ceiling; database waits no longer block a process (app/core/hrana_http.py releases the
 # GIL). 3, not 4: four processes importing the app at once on 2 CPUs missed uvicorn's 5 s start-up ping
 # (one was killed and restarted, 2026-12-04). Each process adds ~95 MB.
+# --timeout-worker-healthcheck: uvicorn's supervisor killed a worker that took > 5 s to answer its first ping
+# while the others were importing and connecting to Turso, and the restart cost ~45 s of api downtime
+# (2026-12-07). 30 s rides out a slow start; a genuinely hung worker is still replaced.
 ENV ROVER_MIGRATE_ON_START=1 API_WORKERS=3
-CMD ["sh", "-c", "python -m app.prestart && ROVER_STARTUP_DONE=1 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"$API_WORKERS\" --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "python -m app.prestart && ROVER_STARTUP_DONE=1 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"$API_WORKERS\" --timeout-worker-healthcheck 30 --proxy-headers --forwarded-allow-ips='*'"]
