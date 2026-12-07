@@ -396,3 +396,37 @@ def test_build_command_that_already_builds_the_frontend_is_left_alone(tmp_path):
     plan = python_web_plan(str(tmp_path), "pip install -r requirements.txt && cd frontend && npm ci && npm run build",
                            {}, ["a.example.app"])
     assert plan.frontend_dir == ""
+
+
+def test_node_dependencies_install_in_their_own_layer_before_the_source(tmp_path):
+    import json
+
+    from rover_engine.runtimes.detect import fast_install, install_layer_files
+
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"build": "next build"}, "dependencies": {"next": "16"}}))
+    (tmp_path / "package-lock.json").write_text("{}")
+    (tmp_path / ".npmrc").write_text("")
+    files = install_layer_files(str(tmp_path))
+    assert files == ("package.json", "package-lock.json", ".npmrc")
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build", install_command=fast_install("npm ci"),
+                                     install_files=files))
+    lines = df.splitlines()
+    first = lines.index('COPY --chown=rover:rover ["package.json", "package-lock.json", ".npmrc", "./"]')
+    install = next(i for i, ln in enumerate(lines) if "npm ci --prefer-offline --no-audit --no-fund" in ln)
+    source = lines.index("COPY --chown=rover:rover . .")
+    build = next(i for i, ln in enumerate(lines) if "npm run build" in ln and "RUN" in ln)
+    assert first < install < source < build
+    # A postinstall that may read the source (prisma generate ...) keeps the old order.
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"postinstall": "prisma generate"}}))
+    assert install_layer_files(str(tmp_path)) == ()
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"ui": "file:../ui"}}))
+    assert install_layer_files(str(tmp_path)) == ()
+    assert fast_install("pnpm install --frozen-lockfile") == "pnpm install --frozen-lockfile --prefer-offline"
+    assert fast_install("yarn install --immutable") == "yarn install --immutable"
+    assert fast_install("bun install --frozen-lockfile") == "bun install --frozen-lockfile"
+
+
+def test_next_compiler_download_is_cached_and_telemetry_is_off():
+    df = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build", cache_key="org1"))
+    assert "id=rover-org1-next-swc,target=/home/rover/.cache/next-swc" in df
+    assert "NEXT_TELEMETRY_DISABLED=1" in df

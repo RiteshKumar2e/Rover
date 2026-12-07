@@ -5,14 +5,16 @@ imports it and never has access to the Docker socket.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 
-from rover_engine.orchestration.runner import LineSink, Runner
+from rover_engine.orchestration.runner import CommandResult, LineSink, Runner
 from rover_engine.security.profile import HardeningProfile, assert_safe
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,127}$")
@@ -58,12 +60,22 @@ def parse_stats(line: str) -> ContainerStats:
 
 
 BUILD_NETWORK = "rover-build"
+REGISTRY_IMAGE = "registry:2"
 
 
 class DockerEngine:
     def __init__(self, runner: Runner, docker_bin: str = "docker", *, builder: str | None = None,
-                 builder_memory: str = "3g", builder_cpus: float = 2.0):
+                 builder_memory: str = "3g", builder_cpus: float = 2.0, registry: str | None = None,
+                 registry_port: int = 5055, registry_password: str = ""):
         self.runner = runner
+        # A private registry on the build network: the builder pushes the image there and the daemon
+        # pulls it, so only new layers move (a --load sends the whole image as one tarball every time).
+        # Password-protected because build steps share the builder's network: no build can read another
+        # tenant's image. Without it (or when it is down) builds fall back to --load.
+        self.registry = registry if builder else None
+        self.registry_port = registry_port
+        self.registry_password = registry_password
+        self._registry_ready = False
         self.docker = docker_bin
         # A dedicated BuildKit builder (docker-container driver) caps a build's memory and CPU, and its
         # network is an rvr bridge, so the host egress firewall applies to RUN steps too. Without it,
@@ -89,14 +101,95 @@ class DockerEngine:
         if res.returncode != 0 and "existing instance" not in res.output:
             raise RuntimeError(f"Could not create build builder {self.builder}: {res.output}")
 
+    REGISTRY_USER = "rover"
+
+    def _registry_auth_config(self) -> None:
+        """Credentials for the push (buildx) and the pull (daemon), in this CLI's config only."""
+        token = base64.b64encode(f"{self.REGISTRY_USER}:{self.registry_password}".encode()).decode()
+        path = os.path.join(os.environ.get("DOCKER_CONFIG") or os.path.expanduser("~/.docker"), "config.json")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                cfg = json.load(fh)
+        except (OSError, ValueError):
+            cfg = {}
+        auths = cfg.setdefault("auths", {})
+        for host in (f"{self.registry}:5000", f"localhost:{self.registry_port}"):
+            auths[host] = {"auth": token}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+
+    def ensure_registry(self) -> bool:
+        """Start the build registry if needed. False (use --load) when it is not configured or fails."""
+        if not self.registry or not self.registry_password:
+            return False
+        if self._registry_ready:
+            return True
+        try:
+            import bcrypt
+        except ImportError:
+            return False
+        fingerprint = hashlib.sha256(f"rover-registry:{self.registry_password}".encode()).hexdigest()[:16]
+        state = self.runner.run([self.docker, "inspect", "--format",
+                                 '{{.State.Running}} {{index .Config.Labels "rover.registry-key"}}', self.registry],
+                                timeout=30, capture=True)
+        running, _, key = state.output.strip().partition(" ") if state.returncode == 0 else ("", "", "")
+        if state.returncode == 0 and key != fingerprint:
+            # Created with another password (ROVER_SECRET_KEY changed): recreate it; the images volume stays.
+            self.runner.run([self.docker, "rm", "-f", self.registry], timeout=60, capture=True)
+            state = CommandResult(1, "")
+        if state.returncode != 0:
+            self.ensure_network(BUILD_NETWORK, attach=[])
+            entry = bcrypt.hashpw(self.registry_password.encode(), bcrypt.gensalt()).decode()
+            res = self.runner.run([
+                self.docker, "run", "-d", "--name", self.registry, "--network", BUILD_NETWORK,
+                "--restart", "unless-stopped", "--label", "rover.managed=true",
+                "--label", f"rover.registry-key={fingerprint}",
+                "-p", f"127.0.0.1:{self.registry_port}:5000", "-v", f"{self.registry}-data:/var/lib/registry",
+                "-e", f"HTPASSWD={self.REGISTRY_USER}:{entry}", "-e", "REGISTRY_AUTH=htpasswd",
+                "-e", "REGISTRY_AUTH_HTPASSWD_REALM=rover", "-e", "REGISTRY_AUTH_HTPASSWD_PATH=/tmp/htpasswd",
+                "-e", "REGISTRY_STORAGE_DELETE_ENABLED=true", "--entrypoint", "/bin/sh", REGISTRY_IMAGE, "-c",
+                'printf "%s\\n" "$HTPASSWD" > /tmp/htpasswd && exec /entrypoint.sh /etc/docker/registry/config.yml',
+            ], timeout=300, capture=True)
+            if res.returncode != 0:
+                return False
+        elif running != "true":
+            if self.runner.run([self.docker, "start", self.registry], timeout=60, capture=True).returncode != 0:
+                return False
+        self._registry_auth_config()
+        self._registry_ready = True
+        return True
+
+    def _drop_older_registry_tags(self, repository: str, keep_tag: str) -> None:
+        """Keep one tag per service (its newest build, whose layers the next build reuses); the rest
+        are freed by ``registry_gc``."""
+        tags = f"/var/lib/registry/docker/registry/v2/repositories/{repository}/_manifests/tags"
+        self.runner.run([self.docker, "exec", self.registry, "find", tags, "-mindepth", "1", "-maxdepth", "1",
+                         "!", "-name", keep_tag, "-exec", "rm", "-rf", "{}", "+"], timeout=60, capture=True)
+
+    def registry_gc(self) -> None:
+        """Delete layers no tag uses. Run only while no build is pushing."""
+        if self.registry:
+            self.runner.run([self.docker, "exec", self.registry, "registry", "garbage-collect", "--delete-untagged",
+                             "/etc/docker/registry/config.yml"], timeout=1800, capture=True)
+
     def build_image(self, context_dir: str, dockerfile: str, image_ref: str, *, on_line: LineSink,
                     build_env_file: str | None, timeout: float, should_cancel=None,
                     build_args: dict[str, str] | None = None, labels: dict[str, str] | None = None) -> None:
         if not _NAME_RE.match(image_ref.split("/")[-1].replace(":", "-")):
             raise ValueError("Invalid image reference")
+        repository, _, tag = image_ref.rpartition(":")
+        via_registry = False
         if self.builder:
             self.ensure_builder()
-            args = [self.docker, "buildx", "build", "--builder", self.builder, "--load"]
+            via_registry = self.ensure_registry()
+            args = [self.docker, "buildx", "build", "--builder", self.builder]
+            if via_registry:
+                args += ["--output", f"type=image,name={self.registry}:5000/{image_ref},push=true,"
+                                     "registry.insecure=true"]
+            else:
+                args.append("--load")
         else:
             args = [self.docker, "build"]
         args += ["--progress=plain", "--pull", "-f", dockerfile, "-t", image_ref, "--label", "rover.managed=true"]
@@ -108,9 +201,20 @@ class DockerEngine:
             args += ["--secret", f"id=rover_env,src={build_env_file}"]
         args.append(context_dir)
         env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+        started = time.monotonic()
         res = self.runner.run(args, on_line=on_line, timeout=timeout, should_cancel=should_cancel, env=env)
         if res.returncode != 0:
             raise RuntimeError(f"Image build failed (exit {res.returncode})")
+        if via_registry:
+            # The daemon fetches only the layers it does not have yet (base image, unchanged dependencies).
+            local = f"localhost:{self.registry_port}/{image_ref}"
+            remaining = max(60.0, timeout - (time.monotonic() - started))
+            pulled = self.runner.run([self.docker, "pull", "-q", local], timeout=remaining, capture=True)
+            if pulled.returncode != 0:
+                raise RuntimeError(f"Could not fetch the built image from the build registry: {pulled.output.strip()}")
+            self.runner.run([self.docker, "tag", local, image_ref], timeout=30, capture=True)
+            self.runner.run([self.docker, "rmi", local], timeout=60, capture=True)  # drops only that name
+            self._drop_older_registry_tags(repository, tag)
 
     # ---- runtime plane -----------------------------------------------------------
     def ensure_network(self, network: str, attach: list[str]) -> None:

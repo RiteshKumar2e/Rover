@@ -39,7 +39,7 @@ from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, 
 from rover_engine.routing.traefik import dynamic_config, redirect_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtime.docker_adapter import probe_http
-from rover_engine.runtimes.detect import (DirectoryRepo, detect, python_web_plan, detect_for_runtime, explain_command_not_found,
+from rover_engine.runtimes.detect import (DirectoryRepo, detect, fast_install, install_layer_files, python_web_plan, detect_for_runtime, explain_command_not_found,
                                          find_js_workspace_root, missing_build_cli, node_install_command,
                                          node_install_step, pinned_package_manager)
 from rover_engine.runtimes.resolve import resolve
@@ -90,7 +90,13 @@ def network_name(slug: str) -> str:
 def engine() -> DockerEngine:
     s = get_settings()
     return DockerEngine(RUNNER, builder=s.build_builder or None, builder_memory=s.build_memory,
-                        builder_cpus=s.build_cpus)
+                        builder_cpus=s.build_cpus, registry=s.build_registry or None,
+                        registry_port=s.build_registry_port, registry_password=registry_password())
+
+
+def registry_password() -> str:
+    """The build registry's password, derived from the server secret (nothing extra to configure)."""
+    return hmac.new(get_settings().secret_key.encode(), b"rover-build-registry", hashlib.sha256).hexdigest()
 
 
 def _attachments() -> list[str]:
@@ -365,7 +371,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 if not dockerfile.startswith(context) or not os.path.isfile(dockerfile):
                     raise RuntimeError(f"Dockerfile '{snapshot.get('dockerfile_path')}' not found")
             else:
-                install_cmd, app_dir, pm_repo = "", "", repo_view
+                install_cmd, app_dir, pm_repo, install_files = "", "", repo_view, ()
                 if runtime == "node":
                     # A workspace member (apps/web of a pnpm/npm/yarn monorepo) needs the workspace root's
                     # lockfile and packages/*: build from the root, run in the member folder.
@@ -377,7 +383,8 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                     pm_repo = DirectoryRepo(install_root)  # a workspace pins its package manager at the root
                     pm, install, lockfile = node_install_command(pm_repo)
                     build_cmd = snapshot.get("build_command") or ""
-                    install_cmd = node_install_step(build_cmd, install) or ""
+                    install_cmd = fast_install(node_install_step(build_cmd, install) or "")
+                    install_files = install_layer_files(install_root) if install_cmd and not ws_root else ()
                     pkg, ws_pkgs = _read_json(context, "package.json"), ((_read_json(ws_root, "package.json"),) if ws_root else ())
                     runs_build_script = bool(re.search(r"\b(npm\s+run|pnpm(\s+run)?|yarn(\s+run)?|bun\s+run)\s+build\b", build_cmd))
                     missing = missing_build_cli(pkg, *ws_pkgs) if runs_build_script else None
@@ -418,6 +425,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                                  cache_key=org_id, install_command=install_cmd, app_dir=app_dir,
                                  next_cache_key=(f"{svc_id}-{app_dir}".replace("/", "-")
                                                  if detected and detected.framework == "next" else ""),
+                                 install_files=install_files,
                                  frontend_dir=web.frontend_dir if web else "",
                                  frontend_install=web.frontend_install if web else "",
                                  frontend_build=web.frontend_build if web else "",
@@ -1142,6 +1150,19 @@ def prune_build_cache() -> None:
         engine().prune_build_cache()
     except Exception:  # noqa: BLE001
         log.exception("build cache prune failed")
+    # Free registry layers no service's newest build uses. Only while no build runs: a garbage collection
+    # during a push could delete layers that push has just uploaded.
+    held = 0
+    try:
+        while held < get_settings().max_concurrent_builds and _BUILD_SLOTS.acquire(blocking=False):
+            held += 1
+        if held == get_settings().max_concurrent_builds:
+            engine().registry_gc()
+    except Exception:  # noqa: BLE001
+        log.exception("build registry cleanup failed")
+    finally:
+        for _ in range(held):
+            _BUILD_SLOTS.release()
 
 
 def prune_old_rows() -> dict[str, int]:

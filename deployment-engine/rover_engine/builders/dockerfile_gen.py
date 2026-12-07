@@ -46,6 +46,10 @@ class BuildSpec:
     # Next.js: keep .next/cache (the compiler's incremental cache) in a BuildKit cache mount scoped to this
     # key (one service), so a rebuild recompiles only what changed. Empty = no build cache.
     next_cache_key: str = ""
+    # Node: the files the dependency install reads (package.json, lockfile, .npmrc ...). Copied before the
+    # rest of the source, so a change to the code alone reuses the installed node_modules layer (no
+    # reinstall, and no transfer of it). Empty = copy everything first (e.g. a postinstall reads the source).
+    install_files: tuple[str, ...] = ()
     # Python web app with a JavaScript front-end in this folder ("." = repository root): it is built in a
     # Node stage first and the result (without node_modules) becomes the app's source.
     frontend_dir: str = ""
@@ -87,7 +91,7 @@ _PM_RE = re.compile(r"(pnpm|yarn)@[0-9][0-9A-Za-z.\-]*")
 
 def _node_toolchain(spec: BuildSpec) -> list[str]:
     """Package-manager setup, before the source is copied so the layer is reused by later builds."""
-    lines = ["ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "RUN corepack enable || true"]
+    lines = ["ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1", "RUN corepack enable || true"]
     if spec.package_manager:
         if not _PM_RE.fullmatch(spec.package_manager):
             raise BuildSpecError("Unsupported package manager pin")
@@ -109,7 +113,9 @@ def _node_caches(spec: BuildSpec, home: str, uid: int | None = None) -> str:
     if not key:
         return ""
     owner = f",uid={uid},gid={uid}" if uid is not None else ""
-    dirs = {"npm": f"{home}/.npm", "pnpm": f"{home}/.local/share/pnpm/store", "yarn": f"{home}/.cache/yarn"}
+    # next-swc: Next.js downloads its compiler there when the lockfile lacks the Linux build (~80 MB).
+    dirs = {"npm": f"{home}/.npm", "pnpm": f"{home}/.local/share/pnpm/store", "yarn": f"{home}/.cache/yarn",
+            "next-swc": f"{home}/.cache/next-swc"}
     return "".join(f"--mount=type=cache,id=rover-{key}-{name},target={path}{owner} " for name, path in dirs.items())
 
 
@@ -145,13 +151,20 @@ def render_dockerfile(spec: BuildSpec) -> str:
             " && mkdir -p /home/rover/.cache /home/rover/.local/share /home/rover/.npm"
             " && chown -R rover:rover /home/rover/.cache /home/rover/.local /home/rover/.npm",
             *_node_toolchain(spec),
-            "COPY --chown=rover:rover . .",
-            "USER rover",
         ]
+        layered = bool(spec.install_command and spec.install_files)
+        if layered:
+            files = [_safe_relpath(f) for f in spec.install_files]
+            lines.append("COPY --chown=rover:rover " + json.dumps([*files, "./"]))  # exec form: any file name
+        else:
+            lines.append("COPY --chown=rover:rover . .")
+        lines.append("USER rover")
         caches = _node_caches(spec, "/home/rover", RUNTIME_UID)
         if spec.install_command:
             # Installed at /app: the project root, or the workspace root for a monorepo member.
             lines.append(_with_build_env(_INSTALL_ENV_RESET + spec.install_command, caches, RUNTIME_UID))
+        if layered:
+            lines.append("COPY --chown=rover:rover . .")
         if spec.app_dir:
             lines.append(f"WORKDIR /app/{_safe_relpath(spec.app_dir)}")
         if spec.build_command:

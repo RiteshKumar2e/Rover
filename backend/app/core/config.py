@@ -123,6 +123,11 @@ class Settings(BaseSettings):
     build_builder: str = Field(default="", alias="ROVER_BUILDER")
     build_memory: str = Field(default="3g", pattern=r"^[0-9]+[kKmMgG]?$", alias="ROVER_BUILD_MEMORY")
     build_cpus: float = Field(default=2.0, gt=0, le=64, alias="ROVER_BUILD_CPUS")
+    # Private registry the builder pushes images to; the daemon then pulls only the layers it lacks.
+    # Empty = load each image as one tarball (slower: the whole image moves on every build).
+    build_registry: str = Field(default="rover-registry", pattern=r"^$|^[a-z0-9][a-z0-9_.-]{0,62}$",
+                                alias="ROVER_BUILD_REGISTRY")
+    build_registry_port: int = Field(default=5055, ge=1, le=65535, alias="ROVER_BUILD_REGISTRY_PORT")
     # Built images kept per service (current + recent ones for rollbacks); older ones are removed after a deploy.
     image_retention: int = Field(default=3, ge=1, le=50, alias="IMAGE_RETENTION")
     # Days of runtime/build logs and metric samples kept in the database. 0 = keep forever (default): deleting

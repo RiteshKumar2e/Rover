@@ -274,3 +274,60 @@ def test_platform_redirects_send_www_to_the_dashboard_and_reject_bad_input():
                 {"bad host`)": "https://rover.example.com"}):
         with pytest.raises(ValueError):
             redirect_config(bad)
+
+
+def test_builds_go_through_the_password_protected_registry_and_pull_only_new_layers(tmp_path, monkeypatch):
+    """The builder pushes to a private registry on the build network; the daemon pulls from it (only the
+    layers it lacks) instead of receiving the whole image as a tarball on every build."""
+    import bcrypt
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+
+    class Fresh(FakeRunner):  # builder exists; registry container does not yet
+        def run(self, args, **kw):
+            self.calls.append(args)
+            if args[1] == "inspect" and args[-1] == "rover-registry":
+                return CommandResult(1, "")
+            return CommandResult(0, "")
+
+    runner = Fresh()
+    eng = DockerEngine(runner, builder="rover-builder", registry="rover-registry", registry_port=5055,
+                       registry_password="s3cret")
+    eng.build_image("/ctx", "Dockerfile", "rover/api:abc123", on_line=print, build_env_file=None, timeout=600)
+    run = next(c for c in runner.calls if c[1] == "run")
+    assert "127.0.0.1:5055:5000" in run and "REGISTRY_AUTH=htpasswd" in run and "rover-build" in run
+    entry = next(a for a in run if a.startswith("HTPASSWD=rover:"))
+    assert bcrypt.checkpw(b"s3cret", entry.split(":", 1)[1].encode())  # stored hashed, never in clear
+    build = next(c for c in runner.calls if c[1:3] == ["buildx", "build"])
+    assert "--load" not in build
+    assert "type=image,name=rover-registry:5000/rover/api:abc123,push=true,registry.insecure=true" in build
+    after = runner.calls[runner.calls.index(build) + 1:]
+    assert after[0][1:] == ["pull", "-q", "localhost:5055/rover/api:abc123"]
+    assert after[1][1:] == ["tag", "localhost:5055/rover/api:abc123", "rover/api:abc123"]
+    assert after[2][1:] == ["rmi", "localhost:5055/rover/api:abc123"]
+    assert after[3][1:3] == ["exec", "rover-registry"] and "abc123" in after[3]  # older tags dropped
+    auths = json.loads((tmp_path / "config.json").read_text())["auths"]
+    assert set(auths) == {"rover-registry:5000", "localhost:5055"}
+
+
+def test_registry_made_with_another_password_is_recreated(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+
+    class Old(FakeRunner):
+        def run(self, args, **kw):
+            self.calls.append(args)
+            if args[1] == "inspect" and args[-1] == "rover-registry":
+                return CommandResult(0, "true 0123456789abcdef")
+            return CommandResult(0, "")
+
+    runner = Old()
+    assert DockerEngine(runner, builder="b", registry="rover-registry", registry_password="new").ensure_registry()
+    assert ["docker", "rm", "-f", "rover-registry"] in runner.calls
+    assert any(c[1] == "run" for c in runner.calls)
+
+
+def test_without_a_registry_password_builds_load_the_image_as_before():
+    runner = FakeRunner()
+    eng = DockerEngine(runner, builder="rover-builder", registry="rover-registry", registry_password="")
+    eng.build_image("/ctx", "Dockerfile", "rover/api:1", on_line=print, build_env_file=None, timeout=60)
+    assert "--load" in next(c for c in runner.calls if c[1:3] == ["buildx", "build"])

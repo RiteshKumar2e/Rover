@@ -744,3 +744,44 @@ def python_web_plan(root: str, build_command: str, env: dict[str, str], hostname
             + ("Set DATABASE_URL to a PostgreSQL database under Environment." if reads_url else
                "Read the database from DATABASE_URL (e.g. dj_database_url.config()) and point it at PostgreSQL."))
     return plan
+
+
+# ---- faster Node installs ------------------------------------------------------------------------
+# Files a dependency install reads. Only root-level files; anything else the install might need
+# (patches, Yarn Berry's .yarn folder, lifecycle scripts reading the source) turns the layering off.
+_INSTALL_INPUTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock",
+                   "bun.lock", "bun.lockb", ".npmrc", ".yarnrc", ".pnpmfile.cjs")
+_INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepublish", "dependencies")
+
+
+def install_layer_files(root: str) -> tuple[str, ...]:
+    """The files to copy before ``npm ci`` & co. so their layer survives code-only changes, or () when the
+    install may read more of the repository than these (then everything is copied first, as before)."""
+    try:
+        with open(os.path.join(root, "package.json"), encoding="utf-8") as fh:
+            pkg = json.load(fh)
+    except (OSError, ValueError):
+        return ()
+    if not isinstance(pkg, dict) or pkg.get("workspaces"):
+        return ()
+    scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+    if any(scripts.get(k) for k in _INSTALL_SCRIPTS):
+        return ()
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        deps = pkg.get(section) if isinstance(pkg.get(section), dict) else {}
+        if any(str(v).startswith(("file:", "link:", "portal:", "workspace:")) for v in deps.values()):
+            return ()
+    if any(os.path.exists(os.path.join(root, p)) for p in
+           ("pnpm-workspace.yaml", ".yarnrc.yml", ".yarn", "patches", ".pnpm-patches")):
+        return ()
+    return tuple(f for f in _INSTALL_INPUTS if os.path.isfile(os.path.join(root, f)))
+
+
+def fast_install(cmd: str) -> str:
+    """Rover's own install step, reading packages from the build cache first and skipping the audit and
+    funding requests (they only print advice). Lockfile checks stay as strict as before."""
+    if re.fullmatch(r"npm (ci|install)", cmd):
+        return f"{cmd} --prefer-offline --no-audit --no-fund"
+    if cmd.startswith("pnpm install") or cmd == "yarn install --frozen-lockfile":
+        return f"{cmd} --prefer-offline"
+    return cmd
