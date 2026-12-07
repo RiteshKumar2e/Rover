@@ -46,6 +46,13 @@ class BuildSpec:
     # Next.js: keep .next/cache (the compiler's incremental cache) in a BuildKit cache mount scoped to this
     # key (one service), so a rebuild recompiles only what changed. Empty = no build cache.
     next_cache_key: str = ""
+    # Python web app with a JavaScript front-end in this folder ("." = repository root): it is built in a
+    # Node stage first and the result (without node_modules) becomes the app's source.
+    frontend_dir: str = ""
+    frontend_install: str = ""
+    frontend_build: str = ""
+    # Runs after the build command, e.g. Django's collectstatic. A failure is reported, not fatal.
+    post_build_command: str = ""
 
 
 def _check_command(name: str, cmd: str) -> None:
@@ -165,19 +172,40 @@ def render_dockerfile(spec: BuildSpec) -> str:
 
     if spec.runtime == "python":
         py = _major(spec.language_version, DEFAULT_PYTHON, r"\d+\.\d+")
-        lines = [
-            "# syntax=docker/dockerfile:1.7",
+        for name, cmd in (("Front-end install command", spec.frontend_install),
+                          ("Front-end build command", spec.frontend_build), ("Post-build command", spec.post_build_command)):
+            _check_command(name, cmd)
+        lines = ["# syntax=docker/dockerfile:1.7"]
+        source = "COPY --chown=rover:rover . ."
+        if spec.frontend_dir:
+            folder = _safe_relpath(spec.frontend_dir)
+            node = _major(None, DEFAULT_NODE, r"\d+")
+            steps = " && ".join(c for c in (spec.frontend_install, spec.frontend_build) if c)
+            lines += [f"FROM node:{node}-bookworm-slim AS frontend",
+                      "ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "RUN corepack enable || true"]
+            if re.match(r"\s*bunx?\s", steps + " "):
+                lines.append("RUN npm install -g --no-fund --no-audit bun@1")
+            lines += ["WORKDIR /src", "COPY . .", f"WORKDIR /src/{folder}" if folder != "." else "WORKDIR /src",
+                      _with_build_env(_INSTALL_ENV_RESET + steps, _node_caches(spec, "/root")),
+                      # Only the built output goes to the Python image, not the front-end's dependencies.
+                      "RUN rm -rf node_modules"]
+            source = "COPY --from=frontend --chown=rover:rover /src/ /app/"
+        lines += [
             f"FROM python:{py}-slim",
             "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1",
             "WORKDIR /app",
             f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover",
             "RUN python -m venv /opt/venv && chown -R rover:rover /opt/venv",
             "ENV PATH=/opt/venv/bin:$PATH",
-            "COPY --chown=rover:rover . .",
+            source,
             "USER rover",
         ]
         if spec.build_command:
             lines.append(_with_build_env(spec.build_command, uid=RUNTIME_UID))
+        if spec.post_build_command:
+            lines.append(_with_build_env(
+                f"{spec.post_build_command} || echo 'Rover: `{spec.post_build_command}` failed (see above); the app "
+                "is deployed without it. Run it in your build command to make it required.' >&2", uid=RUNTIME_UID))
         start = spec.start_command or "python main.py"
         if "gunicorn" in start:
             lines.append(f"RUN {_sh('pip show gunicorn >/dev/null 2>&1 || pip install gunicorn')}")

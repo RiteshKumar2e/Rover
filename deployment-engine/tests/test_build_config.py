@@ -317,3 +317,78 @@ def test_missing_framework_dependency_is_reported_not_installed():
     ok_pkg = {"dependencies": {"next": "15"}}
     assert "never installed" in explain_command_not_found(log, installed=False, pkg=ok_pkg)
     assert "Root directory" in explain_command_not_found(log, installed=True, pkg=ok_pkg)
+
+
+def _django_repo(root, settings, frontend=True):
+    import json
+    (root / "proj").mkdir()
+    (root / "manage.py").write_text("os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'proj.settings')\n")
+    (root / "requirements.txt").write_text("django\ngunicorn\n")
+    (root / "proj" / "settings.py").write_text(settings)
+    if frontend:
+        (root / "frontend").mkdir()
+        (root / "frontend" / "package.json").write_text(json.dumps({"scripts": {"build": "vite build"}}))
+        (root / "frontend" / "package-lock.json").write_text("{}")
+
+
+_RAILWAY_SETTINGS = """
+import os
+import dj_database_url
+ALLOWED_HOSTS = [
+    'isekai-tracker.up.railway.app',
+    'localhost',
+]
+csrf_origins = os.getenv('CSRF_TRUSTED_ORIGINS', '')
+if csrf_origins:
+    CSRF_TRUSTED_ORIGINS = [o.strip() for o in csrf_origins.split(',')]
+else:
+    CSRF_TRUSTED_ORIGINS = ['https://isekai-tracker.up.railway.app']
+DATABASES = {'default': dj_database_url.config(default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+"""
+
+
+def test_django_app_with_a_react_frontend_gets_it_built_and_its_settings_checked(tmp_path):
+    from rover_engine.runtimes.detect import python_web_plan
+
+    _django_repo(tmp_path, _RAILWAY_SETTINGS)
+    plan = python_web_plan(str(tmp_path), "pip install -r requirements.txt", {}, ["isekai.example.app"])
+    assert (plan.frontend_dir, plan.frontend_install, plan.frontend_build) == ("frontend", "npm ci", "npm run build")
+    assert plan.post_build == "python manage.py collectstatic --noinput" and plan.django
+    text = " ".join(plan.warnings)
+    assert "ALLOWED_HOSTS without isekai.example.app" in text
+    assert "set CSRF_TRUSTED_ORIGINS=https://isekai.example.app" in text
+    assert "Set DATABASE_URL to a PostgreSQL database" in text
+    df = render_dockerfile(BuildSpec(runtime="python", build_command="pip install -r requirements.txt",
+                                     start_command="gunicorn proj.wsgi", frontend_dir=plan.frontend_dir,
+                                     frontend_install=plan.frontend_install, frontend_build=plan.frontend_build,
+                                     post_build_command=plan.post_build))
+    assert "FROM node:22-bookworm-slim AS frontend" in df and "WORKDIR /src/frontend" in df
+    assert "COPY --from=frontend --chown=rover:rover /src/ /app/" in df and "COPY --chown=rover:rover . ." not in df
+    assert df.index("npm ci && npm run build") < df.index("FROM python:")
+    assert df.index("pip install -r requirements.txt") < df.index("collectstatic --noinput ||")
+
+
+def test_django_settings_read_from_the_environment_are_not_flagged_once_set(tmp_path):
+    from rover_engine.runtimes.detect import python_web_plan
+
+    _django_repo(tmp_path, "import os\nALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', '').split(',')\n"
+                           "CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_ORIGINS', '').split(',')\n", frontend=False)
+    unset = python_web_plan(str(tmp_path), "", {}, ["a.example.app"])
+    assert any("ALLOWED_HOSTS=a.example.app" in w for w in unset.warnings)
+    done = python_web_plan(str(tmp_path), "", {"ALLOWED_HOSTS": "a.example.app", "CSRF_ORIGINS": "https://a.example.app"},
+                           ["a.example.app"])
+    assert done.warnings == [] and not done.frontend_dir and not done.post_build
+    wildcard = tmp_path / "w"
+    wildcard.mkdir()
+    _django_repo(wildcard, "ALLOWED_HOSTS = ['.example.app']\n", frontend=False)
+    assert python_web_plan(str(wildcard), "", {}, ["a.example.app"]).warnings == []
+
+
+def test_build_command_that_already_builds_the_frontend_is_left_alone(tmp_path):
+    from rover_engine.runtimes.detect import python_web_plan
+
+    _django_repo(tmp_path, "ALLOWED_HOSTS = ['*']\n")
+    plan = python_web_plan(str(tmp_path), "pip install -r requirements.txt && cd frontend && npm ci && npm run build",
+                           {}, ["a.example.app"])
+    assert plan.frontend_dir == ""

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -64,6 +65,13 @@ class Settings(BaseSettings):
     # GitHub App (least privilege: contents:read, metadata:read, commit statuses:write).
     github_app_id: str = Field(default="", alias="GITHUB_APP_ID")
     github_app_slug: str = Field(default="", alias="GITHUB_APP_SLUG")
+
+    @field_validator("github_app_slug")
+    @classmethod
+    def _app_slug(cls, v: str) -> str:
+        # The install link needs the URL slug ("rover-deploy"), not the display name ("Rover Deploy"):
+        # github.com/apps/Rover%20Deploy is a 404. GitHub derives the slug the same way.
+        return re.sub(r"[^a-z0-9]+", "-", v.strip().lower()).strip("-")
     github_app_private_key: str = Field(default="", alias="GITHUB_APP_PRIVATE_KEY")
     github_webhook_secret: str = Field(default="", alias="GITHUB_WEBHOOK_SECRET")
     github_api_url: str = Field(default="https://api.github.com", alias="GITHUB_API_URL")

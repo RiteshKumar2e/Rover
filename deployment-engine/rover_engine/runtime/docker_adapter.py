@@ -29,10 +29,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _PROBE = urllib.request.build_opener(_NoRedirect)
 
 
-def probe_http(url: str, timeout: float = 5) -> tuple[bool, str]:
-    """One HTTP GET; healthy = any answer below 500 (a 3xx proves the app is serving)."""
+def probe_http(url: str, timeout: float = 5, host_header: str | None = None) -> tuple[bool, str]:
+    """One HTTP GET; healthy = any answer below 500 (a 3xx proves the app is serving).
+    ``host_header`` sends the service's public hostname instead of the container's."""
+    headers = {"User-Agent": "rover-health", **({"Host": host_header} if host_header else {})}
     try:
-        with _PROBE.open(urllib.request.Request(url, headers={"User-Agent": "rover-health"}), timeout=timeout) as r:
+        with _PROBE.open(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
             return r.status < 500, f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
         return e.code < 500, f"HTTP {e.code}"

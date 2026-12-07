@@ -39,7 +39,7 @@ from rover_engine.orchestration.runner import CommandCancelled, CommandTimeout, 
 from rover_engine.routing.traefik import dynamic_config, redirect_config
 from rover_engine.runtime import DockerRuntimeAdapter, RuntimeOperationError
 from rover_engine.runtime.docker_adapter import probe_http
-from rover_engine.runtimes.detect import (DirectoryRepo, detect, detect_for_runtime, explain_command_not_found,
+from rover_engine.runtimes.detect import (DirectoryRepo, detect, python_web_plan, detect_for_runtime, explain_command_not_found,
                                          find_js_workspace_root, missing_build_cli, node_install_command,
                                          node_install_step, pinned_package_manager)
 from rover_engine.runtimes.resolve import resolve
@@ -155,8 +155,9 @@ def build_key(secret: str, commit_sha: str, dockerfile: bytes, build_env: bytes,
     return mac.hexdigest()[:40]
 
 
-def http_health(host: str, port: int, path: str) -> tuple[bool, str]:
-    return probe_http(f"http://{host}:{port}{path}")  # never follows redirects (see probe_http)
+def http_health(host: str, port: int, path: str, host_header: str | None = None) -> tuple[bool, str]:
+    # never follows redirects (see probe_http)
+    return probe_http(f"http://{host}:{port}{path}", host_header=host_header)
 
 
 def _set_job(job_id: str | None, **fields) -> None:
@@ -396,6 +397,19 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                         build_log.step("NODE_ENV=production is set for the build: your build command's install will skip "
                                        "devDependencies (TypeScript, bundlers). Remove it from build-time variables, or "
                                        "leave the install to Rover.", "warn")
+                web = None
+                if runtime == "python":
+                    with SessionLocal() as db:
+                        public_hosts = _hostnames(db, db.get(Service, svc_id))
+                    web = python_web_plan(context, snapshot.get("build_command") or "", env, public_hosts)
+                    if web.frontend_dir:
+                        build_log.step(f"Front-end found in {web.frontend_dir}/package.json: Rover builds it first with "
+                                       f"`{web.frontend_install} && {web.frontend_build}` (Node.js), then the Python app")
+                    if web.post_build:
+                        build_log.step(f"Django collects static files after the build: `{web.post_build}`")
+                    for warning in web.warnings:
+                        build_log.step(warning, "warn")
+                    snapshot["django"] = web.django
                 spec = BuildSpec(runtime=runtime, build_command=snapshot.get("build_command") or "",
                                  start_command=snapshot.get("start_command") or "",
                                  publish_directory=snapshot.get("publish_directory") or "",
@@ -403,7 +417,11 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                                  port=port, package_manager=pinned_package_manager(pm_repo),
                                  cache_key=org_id, install_command=install_cmd, app_dir=app_dir,
                                  next_cache_key=(f"{svc_id}-{app_dir}".replace("/", "-")
-                                                 if detected and detected.framework == "next" else ""))
+                                                 if detected and detected.framework == "next" else ""),
+                                 frontend_dir=web.frontend_dir if web else "",
+                                 frontend_install=web.frontend_install if web else "",
+                                 frontend_build=web.frontend_build if web else "",
+                                 post_build_command=web.post_build if web else "")
                 snapshot["app_dir"] = app_dir
                 dockerfile = os.path.join(workdir, "Dockerfile.rover")
                 Path(dockerfile).write_text(render_dockerfile(spec), encoding="utf-8")
@@ -486,7 +504,12 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             profile.tmpfs_paths = ("/tmp", f"/app/{app_dir}/.next/cache" if app_dir else "/app/.next/cache")
         eng.ensure_network(network, _attachments())
         eng.remove_container(new_container)
-        run_env = {**env, "PORT": str(port), "ROVER_SERVICE": slug, "ROVER_DEPLOYMENT_ID": deployment_id}
+        with SessionLocal() as db:
+            public_hosts = _hostnames(db, db.get(Service, svc_id))
+        # Like RENDER_EXTERNAL_HOSTNAME: lets an app allow its own address (Django ALLOWED_HOSTS, CSRF origins).
+        run_env = {"ROVER_EXTERNAL_HOSTNAME": public_hosts[0],
+                   "ROVER_EXTERNAL_URL": f"{s.deployment_url_scheme}://{public_hosts[0]}",
+                   **env, "PORT": str(port), "ROVER_SERVICE": slug, "ROVER_DEPLOYMENT_ID": deployment_id}
         deploy_log.step(f"Starting container (memory {ram_mb} MB, cpu {cpu_m / 1000:.2f})")
         eng.run_container(name=new_container, image_ref=image_ref, env=run_env, service_slug=slug,
                           profile=profile, labels={"rover.deployment": deployment_id}, on_line=deploy_log)
@@ -517,6 +540,16 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             raise RuntimeError(f"Health check failed after {s.health_check_timeout_seconds}s ({detail}). "
                                f"Make sure the app listens on 0.0.0.0:$PORT ({port}).")
         deploy_log.step(f"Health check passed ({detail})")
+        if snapshot.get("django"):
+            # Django answers 400 to a Host header missing from ALLOWED_HOSTS: check the real address before
+            # switching traffic, so a misconfigured release never replaces a working one.
+            _ok, public = http_health(new_container, port, health_path, host_header=public_hosts[0])
+            if public == "HTTP 400":
+                eng.logs_since(new_container, None, deploy_log)
+                raise RuntimeError(
+                    f"Django answers 400 Bad Request for {public_hosts[0]}: the host is not in ALLOWED_HOSTS. Add "
+                    f"it (e.g. ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', '').split(',') with ALLOWED_HOSTS="
+                    f"{','.join(public_hosts)} under Environment, or use ROVER_EXTERNAL_HOSTNAME) and redeploy.")
 
         with SessionLocal() as db:
             svc = db.get(Service, svc_id)

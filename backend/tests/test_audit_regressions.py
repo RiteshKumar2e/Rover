@@ -315,3 +315,11 @@ def test_worker_writes_and_removes_the_www_redirect(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "platform_redirects", "")
     assert pipeline.write_platform_redirects() == 0
     assert not (tmp_path / pipeline.PLATFORM_REDIRECTS_FILE).exists()
+
+
+def test_github_app_display_name_is_turned_into_its_install_slug():
+    from app.core.config import Settings
+
+    assert Settings._app_slug("Rover Deploy") == "rover-deploy"
+    assert Settings._app_slug("rover-local-riteshkumar2e") == "rover-local-riteshkumar2e"
+    assert Settings._app_slug("") == ""

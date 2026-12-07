@@ -618,3 +618,129 @@ def node_install_step(build_command: str, install: str) -> str | None:
     """The install to run before ``build_command``, or None when the build command installs dependencies itself
     (customer commands are run unchanged)."""
     return None if has_node_install(build_command) else install
+
+
+# ---- Python web apps: bundled front-end, Django static files and host settings ---------------------
+# Folders where a Python web app usually keeps its JavaScript front-end (React/Vite/Tailwind ...).
+PY_FRONTEND_DIRS = ("frontend", "client", "web", "ui", "static_src", "assets", ".")
+_JS_TOOL_RE = re.compile(r"(^|&&|;|\|\|)\s*(npm|npx|pnpm|yarn|bun|bunx)\s")
+
+
+@dataclass
+class PythonWebPlan:
+    """What a Python web build needs besides installing its Python dependencies."""
+    frontend_dir: str = ""        # repository folder whose package.json "build" script Rover runs first
+    frontend_install: str = ""
+    frontend_build: str = ""
+    post_build: str = ""          # e.g. Django collectstatic, after the build command
+    warnings: list[str] = field(default_factory=list)
+    django: bool = False
+
+
+def _read(root: str, rel: str) -> str:
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _django_settings_text(root: str) -> str:
+    """Source of the settings module manage.py points at (a settings.py or a settings/ package)."""
+    m = re.search(r"DJANGO_SETTINGS_MODULE['\"]\s*,\s*['\"]([\w.]+)['\"]", _read(root, "manage.py"))
+    if not m:
+        return ""
+    rel = m.group(1).replace(".", "/")
+    if os.path.isfile(os.path.join(root, rel + ".py")):
+        return _read(root, rel + ".py")
+    pkg = os.path.join(root, rel)
+    if os.path.isdir(pkg):
+        return "\n".join(_read(pkg, f) for f in sorted(os.listdir(pkg)) if f.endswith(".py"))
+    return ""
+
+
+def _setting_expr(text: str, name: str) -> str:
+    """Every statement that assigns or extends ``name``, joined (brackets balanced across lines)."""
+    out = []
+    for m in re.finditer(rf"^[ \t]*{name}\s*(=|\+=|\.append|\.extend|\.insert)", text, re.MULTILINE):
+        depth, i = 0, m.start()
+        while i < len(text):
+            ch = text[i]
+            depth += ch in "([{"
+            depth -= ch in ")]}"
+            if ch == "\n" and depth <= 0:
+                break
+            i += 1
+        out.append(text[m.start():i])
+    return "\n".join(out)
+
+
+def _env_names(expr: str) -> list[str]:
+    return re.findall(r"(?:getenv|environ\.get|environ\[|env(?:\.\w+)?)\(?\s*['\"](\w+)['\"]", expr)
+
+
+def _host_allowed(expr: str, host: str) -> bool:
+    for lit in re.findall(r"['\"]([^'\"]+)['\"]", expr):
+        lit = lit.strip().lower()
+        if lit == "*" or lit == host or (lit.startswith(".") and (host.endswith(lit) or host == lit[1:])):
+            return True
+    return False
+
+
+def python_web_plan(root: str, build_command: str, env: dict[str, str], hostnames: list[str]) -> PythonWebPlan:
+    """Inspect a Python app's checkout (read only) for a JavaScript front-end to build, Django static files
+    to collect, and Django settings that would reject Rover's hostname or lose data."""
+    plan = PythonWebPlan()
+    if not _JS_TOOL_RE.search(" " + (build_command or "")):
+        for folder in PY_FRONTEND_DIRS:
+            try:
+                pkg = json.loads(_read(root, os.path.join(folder, "package.json")) or "null")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(pkg, dict) and isinstance(pkg.get("scripts"), dict) and pkg["scripts"].get("build"):
+                pm, install, _lock = node_install_command(DirectoryRepo(os.path.join(root, folder)))
+                plan.frontend_dir, plan.frontend_install = folder, install
+                plan.frontend_build = {"yarn": "yarn build", "bun": "bun run build"}.get(pm, f"{pm} run build")
+                break
+    if not os.path.isfile(os.path.join(root, "manage.py")):
+        return plan
+    settings = _django_settings_text(root)
+    if not settings:
+        return plan
+    plan.django = True
+    if re.search(r"^STATIC_ROOT\s*=", settings, re.MULTILINE) and "collectstatic" not in (build_command or ""):
+        plan.post_build = "python manage.py collectstatic --noinput"
+    hosts = [h.lower() for h in hostnames if h]
+    allowed = _setting_expr(settings, "ALLOWED_HOSTS")
+    if allowed and hosts:
+        names = _env_names(allowed)
+        if names:
+            if not any(env.get(n) for n in names) and not all(_host_allowed(allowed, h) for h in hosts):
+                plan.warnings.append(
+                    f"Django reads ALLOWED_HOSTS from {', '.join(dict.fromkeys(names))}, which is not set: add "
+                    f"{names[0]}={','.join(hosts)} under Environment, or Django answers 400 Bad Request.")
+        elif not all(_host_allowed(allowed, h) for h in hosts):
+            missing = [h for h in hosts if not _host_allowed(allowed, h)]
+            plan.warnings.append(
+                f"settings.py lists ALLOWED_HOSTS without {', '.join(missing)}, so Django answers 400 Bad Request on "
+                f"this service's address. Read it from the environment, e.g. ALLOWED_HOSTS = "
+                f"os.getenv('ALLOWED_HOSTS', 'localhost').split(','), and set ALLOWED_HOSTS={','.join(hosts)} "
+                f"(Rover also gives every service ROVER_EXTERNAL_HOSTNAME).")
+    csrf = _setting_expr(settings, "CSRF_TRUSTED_ORIGINS")
+    if csrf and hosts:
+        names = _env_names(csrf) + re.findall(r"getenv\(\s*['\"](\w*CSRF\w*)['\"]", settings)
+        origins = [f"https://{h}" for h in hosts]
+        if not any(env.get(n) for n in names) and not any(o in csrf for o in origins):
+            fix = (f"set {names[0]}={','.join(origins)} under Environment" if names
+                   else f"add {', '.join(origins)} to CSRF_TRUSTED_ORIGINS (or read it from the environment)")
+            plan.warnings.append(f"CSRF_TRUSTED_ORIGINS does not include this service's address: {fix}, "
+                                 "or logins and form posts fail with 403.")
+    uses_sqlite = "sqlite3" in settings
+    reads_url = "DATABASE_URL" in settings or "dj_database_url" in settings
+    if uses_sqlite and not env.get("DATABASE_URL"):
+        plan.warnings.append(
+            "The database is a SQLite file inside the container. Rover runs apps on a read-only filesystem "
+            "(and every deploy starts from a fresh image), so saving data fails. "
+            + ("Set DATABASE_URL to a PostgreSQL database under Environment." if reads_url else
+               "Read the database from DATABASE_URL (e.g. dj_database_url.config()) and point it at PostgreSQL."))
+    return plan

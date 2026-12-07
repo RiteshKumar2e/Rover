@@ -513,3 +513,47 @@ def test_recreated_gateway_is_reattached_to_live_service_networks(user, jobs, do
     docker.calls.clear()
     pipeline.sync_all_routes()  # worker start-up
     assert ["docker", "network", "connect", "rover-net-api-server", "rover-traefik"] in docker.calls
+
+
+def _django_clone(docker, settings: str):
+    real = docker.run
+
+    def clone_django(args, **kw):
+        res = real(args, **kw)
+        if args[0] == "git" and "clone" in args:
+            root = args[-1]
+            os.remove(os.path.join(root, "package.json"))
+            os.makedirs(os.path.join(root, "proj"), exist_ok=True)
+            Path(root, "requirements.txt").write_text("django\ngunicorn\n")
+            Path(root, "manage.py").write_text("os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'proj.settings')\n")
+            Path(root, "proj", "settings.py").write_text(settings)
+            os.makedirs(os.path.join(root, "frontend"), exist_ok=True)
+            Path(root, "frontend", "package.json").write_text(json.dumps({"scripts": {"build": "vite build"}}))
+        return res
+    docker.run = clone_django
+
+
+def test_django_release_rejecting_its_own_hostname_never_replaces_the_live_one(user, jobs, docker, monkeypatch):
+    _django_clone(docker, "ALLOWED_HOSTS = ['old.up.railway.app']\nSTATIC_ROOT = 'staticfiles'\n")
+    monkeypatch.setattr(pipeline, "http_health", lambda host, port, path, host_header=None:
+                        (True, "HTTP 400" if host_header else "HTTP 200"))
+    svc_id, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "failed"
+    with SessionLocal() as db:
+        dep = db.get(Deployment, dep_id)
+        assert "not in ALLOWED_HOSTS" in dep.error_message and "api-server.onrover.test" in dep.error_message
+        logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id))
+    assert "Front-end found in frontend/package.json" in logs and "collectstatic --noinput" in logs
+    assert "ALLOWED_HOSTS without api-server.onrover.test" in logs
+    with SessionLocal() as db:
+        assert db.get(Service, svc_id).current_deployment_id is None  # traffic never switched to it
+
+
+def test_django_app_that_allows_its_hostname_goes_live_with_the_hostname_in_its_env(user, jobs, docker, monkeypatch):
+    _django_clone(docker, "import os\nALLOWED_HOSTS = [os.getenv('ROVER_EXTERNAL_HOSTNAME', 'localhost')]\n")
+    seen = []
+    monkeypatch.setattr(pipeline, "http_health", lambda host, port, path, host_header=None:
+                        (seen.append(host_header), (True, "HTTP 200"))[1])
+    _svc_id, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    assert "api-server.onrover.test" in seen
