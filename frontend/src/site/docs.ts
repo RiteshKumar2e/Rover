@@ -139,8 +139,9 @@ export const DOCS: DocPage[] = [
   { slug: 'django', title: 'Django', category: 'Framework guides',
     summary: 'WSGI start command, static files and allowed hosts.',
     body: [
-      { code: 'gunicorn mysite.wsgi:application --bind 0.0.0.0:$PORT', lang: 'bash', title: 'Start command' },
-      { list: ['Add your Rover hostname and custom domains to ALLOWED_HOSTS.', 'Run python manage.py collectstatic --noinput in the build command and serve static files with WhiteNoise.', 'Set DJANGO_SECRET_KEY as a secret environment variable.'] },
+      { code: 'python manage.py migrate --noinput && gunicorn mysite.wsgi:application --bind 0.0.0.0:$PORT', lang: 'bash', title: 'Start command' },
+      { p: 'No config file is needed. Rover finds Django from manage.py, runs migrations before starting gunicorn, builds a front-end folder (frontend/, client/ …) with Node.js and runs collectstatic when STATIC_ROOT is set. Commands in railway.toml, railway.json, render.yaml or a Procfile are used instead when present.' },
+      { list: ['Add your Rover hostname and custom domains to ALLOWED_HOSTS (Rover sets ROVER_EXTERNAL_HOSTNAME).', 'Serve static files with WhiteNoise.', 'Set SECRET_KEY (or the name your settings read) as a secret environment variable: Rover stops the deploy before the build when settings require a variable that is not set.', 'Point DATABASE_URL at PostgreSQL: the container filesystem is read-only, so a SQLite file cannot save data.'] },
     ] },
   { slug: 'go', title: 'Go', category: 'Framework guides',
     summary: 'Deploy Go with a Dockerfile.',

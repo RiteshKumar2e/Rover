@@ -328,7 +328,9 @@ def detect_python(repo: RepoView) -> Detection | None:
         if m:
             return Detection(runtime="python", framework="django", language_version=version, package_manager=pm,
                              build_command=install, evidence=evidence,
-                             start_command=f"gunicorn {m.group(1)}.wsgi:application --bind 0.0.0.0:{port}")
+                             # Migrations first, like a release step: a new database gets its tables before traffic.
+                             start_command=f"python manage.py migrate --noinput && "
+                                           f"gunicorn {m.group(1)}.wsgi:application --bind 0.0.0.0:{port}")
         return Detection(runtime="python", framework="django", language_version=version, package_manager=pm,
                          build_command=install, evidence=evidence, confidence="medium",
                          notes=["Could not read the settings module from manage.py; enter the start command"])

@@ -43,7 +43,7 @@ export const TEMPLATES: Template[] = [
     steps: ['Push both files.', 'New service → Auto-detect fills the commands.', `Set ${health}.`, 'Create and deploy.'], docs: '/docs/fastapi' },
   { slug: 'django', name: 'Django', category: 'Full-stack', runtime: 'Python', available: true,
     description: 'A Django project served with gunicorn and WhiteNoise for static files.',
-    settings: [['Runtime', 'Auto-detect (Python · Django)'], ['Build command', 'pip install -r requirements.txt && python manage.py collectstatic --noinput'], ['Start command', 'gunicorn mysite.wsgi:application --bind 0.0.0.0:$PORT']],
+    settings: [['Runtime', 'Auto-detect (Python · Django)'], ['Build command', 'pip install -r requirements.txt && python manage.py collectstatic --noinput'], ['Start command', 'python manage.py migrate --noinput && gunicorn mysite.wsgi:application --bind 0.0.0.0:$PORT']],
     env: [['DJANGO_SECRET_KEY', 'Random string (secret)'], ['DATABASE_URL', 'PostgreSQL connection string (secret)'], ['ALLOWED_HOSTS', 'Your Rover hostname and custom domains']],
     files: [{ path: 'requirements.txt', lang: 'text', code: 'Django==5.1.4\ngunicorn==23.0.0\nwhitenoise==6.8.2\ndj-database-url==2.3.0\npsycopg[binary]==3.2.3' }],
     steps: ['Read SECRET_KEY, ALLOWED_HOSTS and DATABASE_URL from the environment in settings.py.', 'Add whitenoise.middleware.WhiteNoiseMiddleware after SecurityMiddleware.', 'Create the service with the commands above.', 'Run migrations: prepend python manage.py migrate && to the start command.'], docs: '/docs/django' },

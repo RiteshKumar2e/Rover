@@ -483,7 +483,8 @@ def test_commands_declared_for_railway_render_or_heroku_are_suggested():
     assert (d.build_command, d.start_command) == ("./build.sh", "gunicorn x.wsgi")
     d = detect(DictRepo({**_DJANGO_FILES, "Procfile": "release: python manage.py migrate\nweb: gunicorn x.wsgi\n"}))
     assert d.start_command == "python manage.py migrate && gunicorn x.wsgi" and "Procfile" in d.evidence
-    assert detect(DictRepo({**_DJANGO_FILES, "railway.toml": "not = [toml"})).start_command.startswith("gunicorn isekai")
+    assert detect(DictRepo({**_DJANGO_FILES, "railway.toml": "not = [toml"})).start_command == (
+        "python manage.py migrate --noinput && gunicorn isekai_tracker.wsgi:application --bind 0.0.0.0:${PORT}")
 
 
 def test_python_build_command_that_runs_npm_gets_node_in_the_image():

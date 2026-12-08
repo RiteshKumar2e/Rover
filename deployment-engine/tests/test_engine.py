@@ -48,7 +48,7 @@ def test_detect_fastapi_flask_django():
     assert fl.framework == "flask" and fl.start_command.startswith("gunicorn app:app")
     dj = detect(DictRepo({"requirements.txt": "Django", "manage.py":
                           "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')"}))
-    assert dj.framework == "django" and "mysite.wsgi:application" in dj.start_command
+    assert dj.framework == "django" and dj.start_command.startswith("python manage.py migrate --noinput && gunicorn mysite.wsgi:application")
 
 
 def test_detect_pyproject_and_version():
