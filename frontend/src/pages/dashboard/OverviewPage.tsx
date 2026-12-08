@@ -76,7 +76,7 @@ export function OverviewPage() {
             <VStack gap={3}>
               <Heading level={2}>Usage this period</Heading>
               <Text type="supporting">
-                <Timestamp value={o.period.start} format="date" /> â€“ <Timestamp value={o.period.end} format="date" />
+                <Timestamp value={o.period.start} format="date" /> – <Timestamp value={o.period.end} format="date" />
               </Text>
               <UsageGrid lines={o.usage} keys={['instance_hours', 'bandwidth_gb', 'build_minutes']} />
             </VStack>
