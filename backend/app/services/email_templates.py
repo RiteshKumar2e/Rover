@@ -179,51 +179,69 @@ def reset_password(email: str, link: str, hours: int) -> Email:
     return Email("Reset your Rover password", text, html)
 
 
-def _detail_rows(rows: list[tuple[str, str]]) -> str:
-    cells = "".join(
-        f'<tr><td style="padding:7px 12px;font:700 13px/1.4 {FONT};color:#475569;white-space:nowrap;vertical-align:top;'
-        f'border-bottom:1px solid #EEF2F6;">{escape(k)}</td>'
-        f'<td style="padding:7px 12px;font:400 13px/1.4 {FONT};color:#0F172A;word-break:break-word;'
-        f'border-bottom:1px solid #EEF2F6;">{escape(v or "-")}</td></tr>' for k, v in rows)
-    return f"""
-          <tr><td style="padding:0 32px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #E2E8F0;border-radius:10px;">{cells}</table>
-          </td></tr>"""
-
 
 def operator_alert(*, level: str, headline: str, messages: list[str], details: list[tuple[str, str]],
-                   log_tail: list[str], link: str) -> Email:
-    """Sent to the operator (ALERT_INBOX) when a user's deploy or service action fails or warns."""
+                   link: str) -> Email:
+    """Operator alert (ALERT_INBOX), its own design: no images, so it renders the same with images blocked
+    or from any APP_URL. A coloured bar says error or warning; then the problems, the user and service
+    details, and one button. Log lines are left out on purpose: the button opens them in Rover."""
     is_error = level == "error"
     colour, tint, label = ("#E03131", "#FFF5F5", "ERROR") if is_error else ("#F08C00", "#FFF9DB", "WARNING")
-    items = "".join(
-        f'<tr><td style="padding:10px 12px;background:{tint};border-left:4px solid {colour};border-radius:6px;'
-        f'font:400 13.5px/1.5 {FONT};color:#1E293B;word-break:break-word;">{escape(m)}</td></tr>'
-        f'<tr><td style="height:8px;line-height:8px;font-size:0;">&nbsp;</td></tr>' for m in messages)
-    middle = f"""
-          <tr><td align="center" style="padding:0 32px 16px;">
-            <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{colour};font:700 12px/1 {FONT};letter-spacing:1px;color:#FFFFFF;">{label}</span>
-          </td></tr>
-          <tr><td style="padding:0 32px 8px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{items}</table>
-          </td></tr>""" + _detail_rows(details)
-    if log_tail:
-        middle += f"""
-          <tr><td style="padding:18px 32px 6px;font:700 13px/1 {FONT};color:#475569;">Last log lines</td></tr>
-          <tr><td style="padding:0 32px;">
-            <div style="background:#0F172A;border-radius:8px;padding:12px;font:400 12px/1.5 {MONO};color:#E2E8F0;white-space:pre-wrap;word-break:break-all;">{escape(chr(10).join(log_tail))}</div>
-          </td></tr>"""
-    middle += _button("Open in Rover", link, None, top=22)
-    html = _layout(
-        preheader=f"{label}: {headline}",
-        title=headline,
-        intro=f"A user's service on Rover reported {'an error' if is_error else 'a warning'}. Details below.",
-        middle=middle,
-        instruction="This alert goes to the Rover operator only, never to the user.",
-        safety="You get these because ALERT_INBOX is set on this Rover installation.",
-        icon="shield.png",
-    )
-    text = _text(f"[{label}] {headline}", "", *[f"- {m}" for m in messages], "",
-                 *[f"{k}: {v or '-'}" for k, v in details], "",
-                 *(["Last log lines:", *log_tail, ""] if log_tail else []), link)
+    site = _site()
+    when = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+    problems = "".join(
+        f'<tr><td style="padding:0 0 10px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'border="0"><tr><td style="padding:12px 14px;background:{tint};border-left:4px solid {colour};'
+        f'font:400 14px/1.55 {FONT};color:#1E293B;word-break:break-word;">{escape(m)}</td></tr></table></td></tr>'
+        for m in messages)
+    rows = "".join(
+        f'<tr><td width="38%" style="padding:9px 14px;font:700 13px/1.4 {FONT};color:#64748B;vertical-align:top;'
+        f'border-top:1px solid #EEF2F6;">{escape(k)}</td><td style="padding:9px 14px;font:400 13px/1.4 {FONT};'
+        f'color:#0F172A;word-break:break-word;border-top:1px solid #EEF2F6;">{escape(v or "-")}</td></tr>'
+        for k, v in details)
+    html = f"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><title>{escape(headline)}</title></head>
+<body style="margin:0;padding:0;background:#F1F5F9;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{label}: {escape(headline)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F1F5F9;">
+  <tr><td align="center" style="padding:28px 12px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;">
+      <tr><td style="background:#0B1220;padding:16px 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td style="font:800 18px/1 {FONT};letter-spacing:3px;color:#FFFFFF;">ROVER</td>
+          <td align="right" style="font:400 12px/1 {FONT};color:#94A3B8;">Operator alert</td>
+        </tr></table>
+      </td></tr>
+      <tr><td style="background:{colour};height:5px;line-height:5px;font-size:0;">&nbsp;</td></tr>
+      <tr><td style="padding:24px 24px 6px;">
+        <span style="display:inline-block;padding:5px 10px;border-radius:4px;background:{colour};font:700 11px/1 {FONT};letter-spacing:1.5px;color:#FFFFFF;">{label}</span>
+        <span style="padding-left:8px;font:400 12px/1 {FONT};color:#64748B;">{escape(when)}</span>
+        <h1 style="margin:14px 0 6px;font:700 22px/1.3 {FONT};color:#0F172A;">{escape(headline)}</h1>
+        <p style="margin:0 0 18px;font:400 14px/1.5 {FONT};color:#475569;">{'Something failed' if is_error else 'Rover reported a warning'} on a user's service.</p>
+      </td></tr>
+      <tr><td style="padding:0 24px 8px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{problems}</table></td></tr>
+      <tr><td style="padding:6px 24px 0;font:700 12px/1 {FONT};letter-spacing:1px;color:#64748B;">USER AND SERVICE</td></tr>
+      <tr><td style="padding:10px 24px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #E2E8F0;border-radius:8px;border-collapse:separate;">{rows}</table>
+      </td></tr>
+      <tr><td style="padding:22px 24px 26px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td bgcolor="#0F172A" style="border-radius:8px;background:#0F172A;">
+            <a href="{escape(link)}" target="_blank" style="display:inline-block;padding:12px 22px;font:700 14px/1 {FONT};color:#FFFFFF;text-decoration:none;">Open service and logs &rarr;</a>
+          </td>
+        </tr></table>
+      </td></tr>
+      <tr><td style="background:#F8FAFC;border-top:1px solid #E2E8F0;padding:14px 24px;font:400 12px/1.6 {FONT};color:#64748B;">
+        Sent to the Rover operator only, never to the user. Set by ALERT_INBOX.<br>
+        <a href="{escape(site)}" style="color:#0CA678;text-decoration:none;">{escape(site.split('://')[-1])}</a>
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body>
+</html>"""
+    text = _text(f"[{label}] {headline}", when, "", *[f"- {m}" for m in messages], "",
+                 *[f"{k}: {v or '-'}" for k, v in details], "", f"Open service and logs: {link}")
     return Email(f"[Rover {label.lower()}] {headline}", text, html)

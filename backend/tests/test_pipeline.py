@@ -767,8 +767,9 @@ def test_failed_deploy_emails_the_operator_with_user_and_reason(user, jobs, dock
         from app.models import User
         owner = db.get(User, db.get(Deployment, dep_id).created_by_id)
     assert owner.email in text and dep_id in text and "Container exited" in text
-    assert "Last log lines:" in text
-    assert mail.get_body(("html",)) is not None and "ERROR" in mail.get_body(("html",)).get_content()
+    assert "Last log lines" not in text and "Traceback" not in text  # log lines stay in Rover
+    html = mail.get_body(("html",)).get_content()
+    assert "ERROR" in html and "<img" not in html  # no images to break
     assert f"/dashboard/services/{svc_id}" in text
 
 

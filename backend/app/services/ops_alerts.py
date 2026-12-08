@@ -18,7 +18,6 @@ from app.services.email import send_email
 from app.workers.logsink import PLATFORM_PREFIX
 
 log = logging.getLogger("rover.alerts")
-LOG_TAIL = 25
 
 
 def _inboxes() -> list[str]:
@@ -79,10 +78,9 @@ def deployment_alert(deployment_id: str) -> None:
                         ("Branch / commit", f"{dep.branch or '-'} @ {(dep.commit_sha or '-')[:12]}"),
                         ("Commit message", (dep.commit_message or "")[:200]),
                         ("Region", dep.region)]
-            tail = [r.message[:300] for r in rows[-LOG_TAIL:]] if level == "error" else []
             verb = "deploy failed" if level == "error" else "deployed with warnings"
             email = email_templates.operator_alert(level=level, headline=f"{svc.name}: {verb}", messages=messages,
-                                                   details=details, log_tail=tail, link=link)
+                                                   details=details, link=link)
     except Exception:  # noqa: BLE001
         log.exception("could not build the alert for deployment %s", deployment_id)
         return
@@ -101,7 +99,7 @@ def service_alert(service_id: str, action: str, message: str) -> None:
             details, link = _context(db, svc)
             details.append(("Action", action))
             email = email_templates.operator_alert(level="error", headline=f"{svc.name}: {action} failed",
-                                                   messages=[message], details=details, log_tail=[], link=link)
+                                                   messages=[message], details=details, link=link)
     except Exception:  # noqa: BLE001
         log.exception("could not build the alert for service %s", service_id)
         return
