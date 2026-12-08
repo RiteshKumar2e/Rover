@@ -24,7 +24,7 @@ export const DOCS: DocPage[] = [
         'Deploy: one build and release of a specific commit. Deploys are kept as history.',
       ] },
       { h: 'What you can deploy today' },
-      { list: ['Web services in Node.js or Python, or anything with a Dockerfile', 'Front-end apps (React, Vite, Vue, Angular, Astro, plain HTML) served by Rover’s Node.js server; Next.js with next start'] },
+      { list: ['Web services in Node.js, Python (including Django), Go, Rust or Java, or anything with a Dockerfile', 'Front-end apps (React, Vite, Vue, Angular, Astro, plain HTML) served by Rover’s Node.js server; Next.js with next start'] },
       { note: 'Background workers, scheduled jobs and managed databases are planned and not yet available.' },
     ] },
   { slug: 'create-account', title: 'Create an account', category: 'Getting started',

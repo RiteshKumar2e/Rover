@@ -36,7 +36,7 @@ export const NODES: ArchNode[] = [
   },
   {
     id: 'build', index: '02', title: 'Build',
-    detail: 'Runs on an isolated BuildKit worker, never on the control plane. Node.js, Python or any Dockerfile.',
+    detail: 'Runs on an isolated BuildKit worker, never on the control plane. Node.js, Python, Go, Rust, Java or any Dockerfile.',
     boxes: [box(-3.5, 0, 2.4, 2.4, 0.32), box(-3.5, 0, 1.1, 1.1, 0.62, 0.32, 'detail')],
     anchor: [-3.5, 0.94, 0],
   },

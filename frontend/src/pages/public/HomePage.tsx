@@ -69,7 +69,7 @@ function Swimlane() {
 
 /* ---- 02 Workloads ------------------------------------------------------------------------------ */
 const WORKLOAD_NOTES: Record<string, string> = {
-  '/platform/web-services': 'Node.js, Python, any Dockerfile',
+  '/platform/web-services': 'Node.js, Python, Go, Rust, Java, any Dockerfile',
   '/platform/frontend-apps': 'React, Vite and Next.js on Node.js',
   '/platform/background-workers': 'Long-running, no public port',
   '/platform/cron-jobs': 'Five-field cron, UTC',
@@ -290,7 +290,7 @@ export function HomePage() {
               <Link className="btn btn--secondary btn--lg" to="/docs/getting-started">Read the quickstart</Link>
             </div>
             <dl className="hero__facts">
-              <div><dt>Runtimes</dt><dd>Node.js · Python · Dockerfile</dd></div>
+              <div><dt>Runtimes</dt><dd>Node.js · Next.js · Python · Django · Go · Rust · Java · Dockerfile</dd></div>
               <div><dt>Sources</dt><dd>Public Git or GitHub App</dd></div>
               <div><dt>Plan</dt><dd>Free tier, no card</dd></div>
             </dl>
@@ -404,7 +404,7 @@ def health():
       <Sheet index="09" label="Questions" title="Before you push.">
         <dl className="faq">
           {[
-            ['What can I deploy?', 'Web services in Node.js or Python, anything with a Dockerfile (including Go and Rust), and front-end apps (React, Vite, Next.js) served by Node.js.'],
+            ['What can I deploy?', 'Web services in Node.js, Python (including Django), Go, Rust or Java, anything with a Dockerfile, and front-end apps (React, Vite, Next.js) served by Node.js.'],
             ['Are free services always on?', 'No. Free services may sleep after inactivity. They are meant for development and hobby projects.'],
             ['Do I need to connect GitHub?', 'Not for public repositories. The GitHub App adds private repositories, commit selection and auto-deploy.'],
             ['What happens at a limit?', 'New deploys are blocked until the next period; running services keep running. There are no surprise charges.'],
