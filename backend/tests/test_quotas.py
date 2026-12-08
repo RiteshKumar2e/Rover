@@ -87,3 +87,5 @@ def test_public_plans_endpoint_is_data_driven(client):
     assert free["is_available"] is True
     pro = next(p for p in plans if p["slug"] == "pro")
     assert pro["is_available"] is False  # proposed, not sold
+    cpu = {e["key"]: e["value"] for e in pro["entitlements"]}["cpu_millicores_per_instance"]
+    assert cpu == 2000

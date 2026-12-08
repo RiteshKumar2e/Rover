@@ -53,7 +53,7 @@ PROPOSED_PLANS = [
         "description": "Proposed paid tier. Pricing not set; not yet commercially available.",
         "entitlements": {
             "instance_hours": UNLIMITED, "bandwidth_gb": 100, "services": 100, "custom_domains": 50,
-            "ram_mb_per_instance": 2048, "cpu_millicores_per_instance": 1000, "build_minutes": 3000,
+            "ram_mb_per_instance": 2048, "cpu_millicores_per_instance": 2000, "build_minutes": 3000,
             "database_storage_mb": 10240, "sleep_after_idle_minutes": 0,
         },
     },

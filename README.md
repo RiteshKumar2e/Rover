@@ -501,7 +501,7 @@ docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml
    shows what you typed before you save). Enter a new value to replace one.
 6. Review and click **Create and deploy**. The page streams the build live.
 
-**Instance size.** The Free plan gives each service **512 MB of memory and 1 vCPU**. A platform admin can change
+**Instance size.** The Free plan gives each service **512 MB of memory and 1 vCPU**; the Pro plan gives **2 GB and 2 vCPU**. A platform admin can change
 the plan's limits (`PUT /api/admin/plans/free/entitlements`); they apply on each service's next deploy. A CPU limit
 above the worker's CPU count is lowered to that count (with a warning in the deploy log) instead of failing the deploy.
 
