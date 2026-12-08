@@ -76,7 +76,7 @@ export function PricingPage() {
           ['Are free services always on?', 'No. Free services may sleep after a period of inactivity. Use them for development and hobby projects.'],
           ['How are instance hours counted?', 'Every 30 seconds Rover records how long each running service has been up. The total for the month is shared across your workspace.'],
           ['What counts as a build minute?', 'Time spent building an image, from start to finish, including failed builds.'],
-          ['Is bandwidth metered?', 'Not yet. The limit is listed so you know the intended allowance; usage shows as “not metered” until metering ships.'],
+          ['Is bandwidth metered?', 'Yes. Every byte of each request and response that reaches your service through the Rover edge counts, updated about every 30 seconds. Over the limit, new deploys pause until the period resets; running services keep serving.'],
           ['Can I change plans?', 'Only the free plan is available today. Paid plans are proposals and will be announced in the changelog.'],
         ]} />
       </Band>

@@ -152,6 +152,11 @@ def _line(key: str, limit: int, used: float | None) -> QuotaLine:
     return QuotaLine(key, label, unit, limit, round(used, 2), round(pct, 1), state)
 
 
+def _bandwidth_metered() -> bool:
+    s = get_settings()
+    return bool(s.meter_bandwidth and s.traefik_container)
+
+
 def usage_report(db: Session, org_id: str) -> tuple[BillingAccount, list[QuotaLine]]:
     acct = ensure_billing_account(db, org_id)
     roll_period_if_needed(db, acct)
@@ -167,8 +172,9 @@ def usage_report(db: Session, org_id: str) -> tuple[BillingAccount, list[QuotaLi
     for key, limit in ent.items():
         if key in METERED:
             metric, div = METERED[key]
-            # Bandwidth is not metered yet (needs proxy accounting); report it honestly.
-            used = None if metric == "bandwidth_bytes" and metric not in totals else totals.get(metric, 0) / div
+            # Bandwidth is counted from Traefik's metrics; without metering, report it honestly as unmeasured.
+            unmeasured = metric == "bandwidth_bytes" and metric not in totals and not _bandwidth_metered()
+            used = None if unmeasured else totals.get(metric, 0) / div
             lines.append(_line(key, limit, used))
         elif key in counts:
             lines.append(_line(key, limit, counts[key]))
@@ -197,11 +203,13 @@ def check_can_create(db: Session, org_id: str, key: str) -> None:
 
 
 def check_can_run(db: Session, org_id: str) -> None:
-    """Block new builds when monthly build minutes or instance hours are exhausted."""
+    """Block new builds when monthly build minutes, instance hours or bandwidth are exhausted.
+    Running services keep serving."""
     _, lines = usage_report(db, org_id)
     for line in lines:
-        if line.key in ("build_minutes", "instance_hours") and line.state == "exceeded":
-            raise QuotaExceeded(line.key, f"{line.label} for this billing period are used up")
+        if line.key in ("build_minutes", "instance_hours", "bandwidth_gb") and line.state == "exceeded":
+            verb = "is" if line.key == "bandwidth_gb" else "are"
+            raise QuotaExceeded(line.key, f"{line.label} for this billing period {verb} used up")
 
 
 def instance_limits(db: Session, org_id: str) -> tuple[int, int]:

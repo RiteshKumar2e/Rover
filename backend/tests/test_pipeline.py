@@ -22,6 +22,7 @@ class FakeDocker:
         self.removed: list[str] = []
         self.crash_on_run = False
         self.built: dict[str, str] = {}  # image ref -> rover.build-key label
+        self.traefik_metrics = ""  # Prometheus text served by the fake Traefik
 
     def run(self, args, *, on_line=None, capture=False, **kw):
         self.calls.append(list(args))
@@ -78,6 +79,8 @@ class FakeDocker:
             return CommandResult(0, json.dumps(state) + "|2")
         if sub == "stats":
             return CommandResult(0, json.dumps({"CPUPerc": "3.0%", "MemUsage": "64MiB / 512MiB", "NetIO": "1kB / 2kB"}))
+        if sub == "exec" and "http://127.0.0.1:8082/metrics" in args:
+            return CommandResult(0, self.traefik_metrics)
         if sub == "logs":
             emit("2026-01-01T00:00:00.000000000Z Server listening on 10000")
             return CommandResult(0)
@@ -240,6 +243,53 @@ def test_runtime_sweep_records_metrics_logs_and_usage(user, jobs, docker):
         assert m.cpu_percent == 3.0 and m.restart_count == 2 and m.healthy is True
         assert db.query(LogLine).filter_by(service_id=svc_id, stream="runtime").count() >= 1
         assert db.query(UsageRecord).filter_by(organization_id=user["org_id"], metric="instance_seconds").count() == 1
+
+
+def _traefik_bytes(req: int, resp: int, slug: str = "api-server") -> str:
+    return "\n".join([
+        "# TYPE traefik_service_requests_bytes_total counter",
+        f'traefik_service_requests_bytes_total{{code="200",method="GET",protocol="http",service="svc-{slug}@file"}} {req}',
+        f'traefik_service_responses_bytes_total{{code="200",method="GET",protocol="http",service="svc-{slug}@file"}} {resp}',
+        f'traefik_service_responses_bytes_total{{code="404",method="GET",protocol="http",service="svc-{slug}@file"}} 1e+03',
+        'traefik_service_responses_bytes_total{code="200",method="GET",protocol="http",service="noop@internal"} 99999',
+        'traefik_entrypoint_responses_bytes_total{code="200",entrypoint="web",method="GET",protocol="http"} 77777',
+    ])
+
+
+def test_bandwidth_is_metered_from_traefik(user, jobs, docker, monkeypatch):
+    monkeypatch.setattr(pipeline, "_BANDWIDTH_SEEN", {})
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+
+    def used() -> list[int]:
+        with SessionLocal() as db:
+            return [u.quantity for u in db.query(UsageRecord).filter_by(
+                organization_id=user["org_id"], metric="bandwidth_bytes")]
+
+    docker.traefik_metrics = _traefik_bytes(100, 4000)
+    pipeline.runtime_sweep()
+    assert used() == []  # the first reading after a worker start is only the baseline
+    docker.traefik_metrics = _traefik_bytes(300, 9000)
+    pipeline.runtime_sweep()
+    assert used() == [200 + 5000]  # only this service's routes, requests and responses
+    docker.traefik_metrics = _traefik_bytes(50, 500)  # Traefik restarted: counters began again
+    pipeline.runtime_sweep()
+    assert sorted(used()) == [50 + 500 + 1000, 5200]
+    exec_call = next(c for c in docker.calls if c[:2] == ["docker", "exec"])
+    assert exec_call[2] == "rover-traefik" and exec_call[-1] == "http://127.0.0.1:8082/metrics"
+
+    ov = user["client"].get(f"/api/orgs/{user['org_id']}/overview").json()
+    bandwidth = next(u for u in ov["usage"] if u["key"] == "bandwidth_gb")
+    assert bandwidth["used"] == round((5200 + 1550) / 1000**3, 2) and bandwidth["state"] == "ok"
+
+
+def test_bandwidth_over_the_limit_blocks_new_deploys(user, jobs):
+    from app.services.quotas import QuotaExceeded, check_can_run, record_usage
+    with SessionLocal() as db:
+        record_usage(db, user["org_id"], "bandwidth_bytes", 11 * 1000**3)  # free plan: 10 GB
+        db.commit()
+        with pytest.raises(QuotaExceeded, match="Bandwidth for this billing period is used up"):
+            check_can_run(db, user["org_id"])
 
 
 def test_stop_and_start_lifecycle(user, jobs, docker):

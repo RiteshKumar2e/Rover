@@ -102,6 +102,8 @@ class Settings(BaseSettings):
     worker_work_dir: str = Field(default="/var/lib/rover/builds", alias="ROVER_WORK_DIR")
     traefik_routes_dir: str = Field(default="/etc/traefik/dynamic", alias="TRAEFIK_ROUTES_DIR")
     traefik_container: str = Field(default="rover-traefik", alias="TRAEFIK_CONTAINER")
+    # Count the bytes Traefik proxies per service as bandwidth usage (read from its Prometheus metrics).
+    meter_bandwidth: bool = Field(default=True, alias="ROVER_METER_BANDWIDTH")
     # Container name of the worker itself; joined to service networks for health checks.
     worker_container: str = Field(default="", alias="ROVER_WORKER_CONTAINER")
     traefik_cert_resolver: str = Field(default="", alias="TRAEFIK_CERT_RESOLVER")

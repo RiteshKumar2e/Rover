@@ -33,7 +33,7 @@ import { useThemeMode, type ThemeMode } from '../app/themeMode'
 import { useIsNarrow } from '../lib/useIsNarrow'
 import { ConsentBanner } from '../features/consent'
 import { RoverMark } from '../components/RoverLogo'
-import { get, post } from '../services/api'
+import { del, get, post } from '../services/api'
 import type { Notification, Project } from '../types/api'
 
 type NavItem = { label: string; href: string; icon: typeof LayoutDashboard; exact?: boolean }
@@ -178,6 +178,8 @@ function Notifications() {
     refetchInterval: poll(30_000) })
   const readAll = useMutation({ mutationFn: () => post('/api/notifications/read-all'),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) })
+  const clearAll = useMutation({ mutationFn: () => del('/api/notifications'),
+    onSuccess: () => qc.setQueryData<Notification[]>(['notifications'], []) })
   const unread = list.data?.filter((n) => !n.read).length ?? 0
   return (
     <Popover
@@ -188,7 +190,13 @@ function Notifications() {
       onOpenChange={(open) => { if (!open && unread) readAll.mutate() }}
       content={
         <VStack gap={2}>
-          <Text weight="semibold">Notifications</Text>
+          <HStack justify="space-between" align="center">
+            <Text weight="semibold">Notifications</Text>
+            {list.data?.length ? (
+              <Button label="Clear all" variant="ghost" size="sm" isLoading={clearAll.isPending}
+                onClick={() => clearAll.mutate()} />
+            ) : null}
+          </HStack>
           {list.data && list.data.length === 0 ? (
             <Text color="secondary">Deploy results and alerts will appear here.</Text>
           ) : (

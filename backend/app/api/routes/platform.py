@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import admin_user, current_user, get_service, membership
@@ -205,6 +205,14 @@ def list_notifications(user: User = Depends(current_user), db: Session = Depends
                       .order_by(Notification.created_at.desc()).limit(50)).all()
     return [{"id": n.id, "kind": n.kind, "title": n.title, "body": n.body, "link": n.link,
              "read": n.read_at is not None, "created_at": n.created_at} for n in rows]
+
+
+@router.delete("/notifications", status_code=204)
+def clear_notifications(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Delete every notification of the signed-in user (only their own)."""
+    db.execute(delete(Notification).where(Notification.user_id == user.id))
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/notifications/read-all", status_code=204)

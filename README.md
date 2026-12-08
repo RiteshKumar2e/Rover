@@ -385,6 +385,7 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 | `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
 | `ROVER_OCI_RUNTIME` | Sandboxed runtime for customer containers, e.g. `runsc` (gVisor) |
 | `ROVER_BUILDER` / `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` | Dedicated BuildKit builder (default `rover-builder` in compose) and its caps (`3g`, `2`); its network is behind the egress firewall |
+| `ROVER_METER_BANDWIDTH` | Count bandwidth per service from Traefik's metrics (default `true`). Off = bandwidth shows "not metered" and never blocks deploys |
 | `ROVER_BUILD_REGISTRY` / `ROVER_BUILD_REGISTRY_PORT` | Build registry container (default `rover-registry`) and its port on `127.0.0.1` (`5055`). Empty name = load each image as one tarball (slower) |
 | `GITHUB_APP_SLUG` | The GitHub App's URL name (`rover-deploy`, as in `github.com/apps/rover-deploy`). A display name such as `Rover Deploy` is converted automatically |
 | `ROVER_IPTABLES` | `iptables-nft` (default) or `iptables-legacy` for the `egress-guard` service |
@@ -504,6 +505,12 @@ docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml
 **Instance size.** The Free plan gives each service **512 MB of memory and 1 vCPU**; the Pro plan gives **2 GB and 2 vCPU**. A platform admin can change
 the plan's limits (`PUT /api/admin/plans/free/entitlements`); they apply on each service's next deploy. A CPU limit
 above the worker's CPU count is lowered to that count (with a warning in the deploy log) instead of failing the deploy.
+
+**Bandwidth.** Every 30 seconds the worker reads Traefik's Prometheus counters (`docker exec rover-traefik wget
+http://127.0.0.1:8082/metrics`) and records the request and response bytes each service served since the last read.
+Only traffic through the Rover edge counts, not the app's own outbound calls. When a workspace uses up its monthly
+bandwidth, new deploys are blocked until the period resets; running services keep serving. The first read after a
+worker restart is only a baseline, so traffic from the 30 seconds before a restart is not counted.
 
 Once live, the service page shows its public URL: `https://<service>.riteshkr.xyz` with the domain overlay
 (`compose.edge.yml`). Without a domain and with `SERVICE_TUNNELS=true`, it is a temporary

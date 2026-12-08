@@ -215,7 +215,7 @@ export const DOCS: DocPage[] = [
   { slug: 'usage-limits', title: 'Plans and usage limits', category: 'Administration',
     summary: 'What is metered and what happens at a limit.',
     body: [
-      { list: ['Instance hours are shared by all services in a workspace for the month.', 'Build minutes count the time spent building images.', 'Services and custom domains are counted, not metered.', 'At a limit, new deploys are blocked until the period resets; running services are not stopped.', 'Usage resets at the start of each monthly billing period.'] },
+      { list: ['Instance hours are shared by all services in a workspace for the month.', 'Build minutes count the time spent building images.', 'Bandwidth counts the bytes of every request and response that reach a service through the Rover edge.','Services and custom domains are counted, not metered.', 'At a limit, new deploys are blocked until the period resets; running services are not stopped.', 'Usage resets at the start of each monthly billing period.'] },
       { p: 'Current usage is on Usage & Billing. Plan limits are on the pricing page.' },
     ] },
   // ---- Troubleshooting -----------------------------------------------------------------

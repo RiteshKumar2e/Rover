@@ -1041,11 +1041,63 @@ def runtime_sweep() -> None:
                                                     Service.region == get_settings().region,  # only this host's region
                                                     Service.current_deployment_id.is_not(None))).all()
         targets = [(s.id, s.organization_id, s.current_deployment_id) for s in services]
+        slugs = [(s.id, s.organization_id, s.slug) for s in services]
     for svc_id, org_id, dep_id in targets:
         try:
             _sweep_one(eng, svc_id, org_id, dep_id)
         except Exception:
             log.exception("runtime sweep failed for %s", svc_id)
+    try:
+        meter_bandwidth(slugs)
+    except Exception:
+        log.exception("bandwidth metering failed")
+
+
+# Traefik counts the bytes of every request and response per route service (svc-<slug>@file).
+_TRAEFIK_BYTES_RE = re.compile(
+    r'^traefik_service_(?:requests|responses)_bytes_total\{[^}]*\bservice="svc-([a-z0-9-]+)@file"[^}]*\}\s+(\S+)\s*$',
+    re.M)
+# Last counter value seen per service slug. The first reading after a worker start is only a baseline.
+_BANDWIDTH_SEEN: dict[str, int] = {}
+
+
+def traefik_service_bytes() -> dict[str, int] | None:
+    """Total request + response bytes Traefik has proxied per service slug since it started, or None
+    when the metrics cannot be read (no Traefik container, or it is down)."""
+    s = get_settings()
+    if not s.traefik_container or not s.meter_bandwidth:
+        return None
+    r = RUNNER.run(["docker", "exec", s.traefik_container, "wget", "-qO-", "http://127.0.0.1:8082/metrics"],
+                   capture=True, timeout=15)
+    if r.returncode != 0:
+        return None
+    totals: dict[str, int] = {}
+    for slug, value in _TRAEFIK_BYTES_RE.findall(r.output or ""):
+        try:
+            totals[slug] = totals.get(slug, 0) + int(float(value))
+        except ValueError:
+            continue
+    return totals
+
+
+def meter_bandwidth(services: list[tuple[str, str, str]]) -> None:
+    """Record the bytes each service served since the last sweep as bandwidth usage.
+    ``services`` holds (service id, organization id, slug)."""
+    totals = traefik_service_bytes()
+    if totals is None:
+        return
+    with SessionLocal() as db:
+        for svc_id, org_id, slug in services:
+            now = totals.get(slug)
+            if now is None:
+                continue
+            prev = _BANDWIDTH_SEEN.get(slug)
+            _BANDWIDTH_SEEN[slug] = now
+            if prev is None:
+                continue
+            # A smaller value means Traefik restarted and its counters began again from zero.
+            record_usage(db, org_id, "bandwidth_bytes", now - prev if now >= prev else now, service_id=svc_id)
+        db.commit()
 
 
 def _sweep_one(eng: DockerEngine, svc_id: str, org_id: str, dep_id: str) -> None:

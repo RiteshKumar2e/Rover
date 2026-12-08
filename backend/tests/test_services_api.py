@@ -174,6 +174,31 @@ def test_overview_reports_real_counts(user, jobs):
     assert ov["services"] == {"total": 1, "live": 0}
     assert ov["deployments"]["total"] == 1
     bandwidth = next(u for u in ov["usage"] if u["key"] == "bandwidth_gb")
+    assert bandwidth["used"] == 0 and bandwidth["state"] == "ok"  # metered from Traefik, nothing served yet
+
+
+def test_clear_all_notifications_deletes_only_your_own(user):
+    from tests.conftest import make_client, register
+    from app.core.db import SessionLocal
+    from app.models import Notification
+    other = register(make_client(), email="bob@example.com")
+    with SessionLocal() as db:
+        for uid in (user["me"]["user"]["id"], user["me"]["user"]["id"], other["user"]["id"]):
+            db.add(Notification(user_id=uid, kind="deploy", title="api: deploy succeeded"))
+        db.commit()
+    c = user["client"]
+    assert len(c.get("/api/notifications").json()) == 2
+    assert c.delete("/api/notifications").status_code == 204
+    assert c.get("/api/notifications").json() == []
+    with SessionLocal() as db:
+        assert db.query(Notification).filter_by(user_id=other["user"]["id"]).count() == 1
+
+
+def test_bandwidth_is_not_measured_without_metering(user, jobs, monkeypatch):
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "meter_bandwidth", False)
+    ov = user["client"].get(f"/api/orgs/{user['org_id']}/overview").json()
+    bandwidth = next(u for u in ov["usage"] if u["key"] == "bandwidth_gb")
     assert bandwidth["state"] == "not_measured"  # not fabricated
 
 

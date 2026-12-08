@@ -30,7 +30,7 @@ import { UsageGrid } from '../../features/UsageMeters'
 import { GitHubConnections } from '../../features/github/GitHubConnections'
 import { ChangePasswordCard } from '../../features/auth/ChangePasswordCard'
 import { DeploymentsTable } from '../../features/service/DeploymentsTable'
-import { get, patch, post } from '../../services/api'
+import { del, get, patch, post } from '../../services/api'
 import { quotaValue } from '../../services/format'
 import type { Deployment, Domain, Notification, Service, Usage } from '../../types/api'
 import { ServicesTable } from './ProjectsPages'
@@ -184,12 +184,20 @@ export function NotificationsPage() {
   const list = useQuery({ queryKey: ['notifications'], queryFn: () => get<Notification[]>('/api/notifications'), refetchInterval: poll(30_000) })
   const readAll = useMutation({ mutationFn: () => post('/api/notifications/read-all'),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) })
+  const clearAll = useMutation({ mutationFn: () => del('/api/notifications'),
+    onSuccess: () => qc.setQueryData<Notification[]>(['notifications'], []) })
   const unread = list.data?.filter((n) => !n.read).length ?? 0
   return (
     <VStack gap={6} maxWidth={960}>
       <PageHeader title="Notifications" description="Deploy results, blocked auto-deploys and account alerts."
         breadcrumbs={[{ label: 'Workspace', href: '/dashboard' }, { label: 'Notifications' }]}
-        actions={<Button label="Mark all as read" isDisabled={!unread} isLoading={readAll.isPending} onClick={() => readAll.mutate()} />} />
+        actions={
+          <HStack gap={2}>
+            <Button label="Mark all as read" isDisabled={!unread} isLoading={readAll.isPending} onClick={() => readAll.mutate()} />
+            <Button label="Clear all" variant="secondary" isDisabled={!list.data?.length} isLoading={clearAll.isPending}
+              onClick={() => clearAll.mutate()} />
+          </HStack>
+        } />
       <QueryState query={list}>
         {(items) => items.length === 0 ? (
           <EmptyState icon={<Icon icon={Bell} size="lg" />} title="No notifications"
