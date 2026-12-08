@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { poll } from '../../services/polling'
 import { AlertTriangle, Plus, Rocket, Server } from 'lucide-react'
@@ -46,6 +47,17 @@ export function OverviewPage() {
   const orgId = useOrgId()
   const overview = useQuery({ queryKey: ['overview', orgId], queryFn: () => get<Overview>(`/api/orgs/${orgId}/overview`),
     refetchInterval: poll(15_000) })
+  // "Clear all" only hides activity in this browser: the audit log behind it is a security record and stays.
+  const clearedKey = `rover.activityClearedAt.${orgId}`
+  const [, rerender] = useState(0)
+  const clearedAt = Date.parse(localStorage.getItem(clearedKey) ?? '') || 0
+  const shown = <T extends { created_at: string }>(items: T[]) =>
+    items.filter((a) => Date.parse(a.created_at) > clearedAt)
+  const clearActivity = (latest?: string) => {
+    if (!latest) return
+    localStorage.setItem(clearedKey, latest)
+    rerender((n) => n + 1)
+  }
   return (
     <VStack gap={6}>
       <PageHeader
@@ -64,7 +76,7 @@ export function OverviewPage() {
             <VStack gap={3}>
               <Heading level={2}>Usage this period</Heading>
               <Text type="supporting">
-                <Timestamp value={o.period.start} format="date" /> – <Timestamp value={o.period.end} format="date" />
+                <Timestamp value={o.period.start} format="date" /> â€“ <Timestamp value={o.period.end} format="date" />
               </Text>
               <UsageGrid lines={o.usage} keys={['instance_hours', 'bandwidth_gb', 'build_minutes']} />
             </VStack>
@@ -87,10 +99,16 @@ export function OverviewPage() {
               </Card>
               <Card>
                 <VStack gap={3}>
-                  <Heading level={3}>Recent activity</Heading>
-                  {o.recent_activity.length === 0 ? <Text color="secondary">No activity in the last 30 days.</Text> : (
+                  <HStack hAlign="between" vAlign="center">
+                    <Heading level={3}>Recent activity</Heading>
+                    {shown(o.recent_activity).length ? (
+                      <Button label="Clear all" variant="ghost" size="sm"
+                        onClick={() => clearActivity(o.recent_activity[0]?.created_at)} />
+                    ) : null}
+                  </HStack>
+                  {shown(o.recent_activity).length === 0 ? <Text color="secondary">No new activity.</Text> : (
                     <List density="compact">
-                      {o.recent_activity.map((a) => (
+                      {shown(o.recent_activity).map((a) => (
                         <ListItem key={a.id} label={actionLabel(a.action)}
                           endContent={<Timestamp value={a.created_at} format="relative_short" />} />
                       ))}

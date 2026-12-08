@@ -190,7 +190,7 @@ function Notifications() {
       onOpenChange={(open) => { if (!open && unread) readAll.mutate() }}
       content={
         <VStack gap={2}>
-          <HStack justify="space-between" align="center">
+          <HStack hAlign="between" vAlign="center">
             <Text weight="semibold">Notifications</Text>
             {list.data?.length ? (
               <Button label="Clear all" variant="ghost" size="sm" isLoading={clearAll.isPending}
