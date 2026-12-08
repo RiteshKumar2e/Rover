@@ -152,7 +152,10 @@ function SourceStep({ value, onChange }: {
                 <HStack gap={2} vAlign="end">
                   <Selector label="Repository" hasSearch value={value.repo || undefined} width="100%" isLoading={repos.isLoading}
                     emptyText={`No repositories are shared with Rover from ${account?.account_login ?? 'this account'}`}
-                    options={(repos.data ?? []).map((r) => ({ value: r.full_name, label: r.full_name, description: repoDescription(r) }))}
+                    options={[...(repos.data ?? [])]
+                      // Most recently updated first.
+                      .sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0))
+                      .map((r) => ({ value: r.full_name, label: r.full_name, description: repoDescription(r) }))}
                     onChange={(v) => {
                       const r = repos.data?.find((x) => x.full_name === v)
                       set({ repo: v ?? '', branch: r?.default_branch ?? '', commit: '' })

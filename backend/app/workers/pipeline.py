@@ -59,6 +59,16 @@ class DeployCancelled(Exception):
 _BUILD_SLOTS = threading.BoundedSemaphore(get_settings().max_concurrent_builds)
 
 
+def host_cpu_millicores() -> int | None:
+    """The Docker host's CPU count in millicores, or None when it cannot be read."""
+    try:
+        res = RUNNER.run(["docker", "info", "--format", "{{.NCPU}}"], capture=True, timeout=10)
+        cpus = int((res.output or "").strip() or 0) if res.returncode == 0 else 0
+    except Exception:  # noqa: BLE001 - never block a deploy on this
+        return None
+    return cpus * 1000 or None
+
+
 def host_status() -> dict:
     """Facts about this worker host, read from the Docker daemon. Reported in the worker heartbeat."""
     out: dict = {"docker": False, "docker_version": None, "memory_total_bytes": None, "cpus": None,
@@ -501,6 +511,12 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
             raise DeployCancelled()
         _move(deployment_id, sm.DEPLOYING, "Starting container")
         port = int(snapshot.get("port") or 10000)
+        host_cpu_m = host_cpu_millicores()
+        if host_cpu_m and cpu_m > host_cpu_m:
+            # Docker refuses --cpus above the host's CPU count, which would fail every deploy.
+            deploy_log.step(f"The plan allows {cpu_m / 1000:g} vCPU per instance but this worker has "
+                            f"{host_cpu_m // 1000}; using {host_cpu_m // 1000}", "warn")
+            cpu_m = host_cpu_m
         profile = HardeningProfile(limits=ResourceLimits(memory_mb=ram_mb, cpu_millicores=cpu_m),
                                    network=network, oci_runtime=s.oci_runtime or None)
         if snapshot.get("runtime") == "static":

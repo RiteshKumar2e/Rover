@@ -557,3 +557,14 @@ def test_django_app_that_allows_its_hostname_goes_live_with_the_hostname_in_its_
     _svc_id, dep_id = _queued(user, jobs)
     assert pipeline.build_and_deploy(dep_id) == "live"
     assert "api-server.onrover.test" in seen
+
+
+def test_plan_cpu_above_the_host_is_capped_instead_of_failing_the_deploy(user, jobs, docker, monkeypatch):
+    monkeypatch.setattr(pipeline, "host_cpu_millicores", lambda: 2000)
+    monkeypatch.setattr(pipeline, "instance_limits", lambda db, org: (512, 8000))
+    _svc_id, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    assert "--cpus=2.000" in docker.run_args()
+    with SessionLocal() as db:
+        logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id))
+    assert "this worker has 2; using 2" in logs

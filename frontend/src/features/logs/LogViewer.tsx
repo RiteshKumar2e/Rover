@@ -9,6 +9,7 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { Selector } from '@astryxdesign/core/Selector'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Switch } from '@astryxdesign/core/Switch'
 import { Text } from '@astryxdesign/core/Text'
@@ -180,7 +181,8 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
   const asText = () => filtered.map((l) => `${l.ts} [${l.level.toUpperCase()}] ${l.message}`).join('\n')
   const dep = deploymentId ? `&deployment_id=${deploymentId}` : ''
   const live = state === 'live'
-  const statusLabel = pausedAt !== null ? 'Paused' : live ? 'Live' : state === 'reconnecting' ? 'Reconnecting…'
+  // "Streaming logs", not "Live": during a deploy "Live" read as if the app were already live.
+  const statusLabel = pausedAt !== null ? 'Paused' : live ? 'Streaming logs' : state === 'reconnecting' ? 'Reconnecting…'
     : state === 'loading' ? 'Connecting' : 'Not streaming'
   const finished = !!deployment && !['queued', 'preparing', 'building', 'deploying'].includes(deployment.status)
 
@@ -246,6 +248,12 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
           )}
         </div>
         <HStack gap={3} hAlign="between" wrap="wrap">
+          {deployment && !finished ? (
+            <HStack gap={2} vAlign="center">
+              <Spinner size="sm" label={`Deployment ${deployment.status}`} />
+              <Text type="supporting">{PHASE_TEXT[deployment.status] ?? 'Working…'}</Text>
+            </HStack>
+          ) : null}
           <Text type="supporting" hasTabularNumbers>
             {filtered.length === shown.length ? `${shown.length} lines` : `${filtered.length} of ${shown.length} lines`}
             {lines.length >= MAX_LINES ? ` (showing the latest ${MAX_LINES}; Download has everything)` : ''}
@@ -256,6 +264,11 @@ function LogPanel({ serviceId, stream, deploymentId, deployment }: {
       </VStack>
     </section>
   )
+}
+
+const PHASE_TEXT: Record<string, string> = {
+  queued: 'Waiting for a build worker…', preparing: 'Cloning and detecting…', building: 'Building the image…',
+  deploying: 'Starting and health-checking…',
 }
 
 const STREAMS: { value: Stream; label: string }[] = [

@@ -37,7 +37,7 @@ const ServiceDashboardPreview = () => (
         <Text type="supporting">https://api.your-domain.example</Text></HStack>
       <MetadataList label={{ position: 'start', width: 130 }}>
         <MetadataListItem label="Runtime"><Text>Python · FastAPI</Text></MetadataListItem>
-        <MetadataListItem label="Instance"><Text>512 MB · 0.5 vCPU</Text></MetadataListItem>
+        <MetadataListItem label="Instance"><Text>512 MB · 1 vCPU</Text></MetadataListItem>
         <MetadataListItem label="Health check"><Text>GET /healthz → 200</Text></MetadataListItem>
         <MetadataListItem label="Last deploy"><Text>a41c9e2 · “Add rate limits”</Text></MetadataListItem>
       </MetadataList>
@@ -153,7 +153,7 @@ export const PRODUCTS: Product[] = [
             'A container that exits or fails its health check is removed.',
             'A newer deploy replaces older ones still waiting in the queue.',
             'You can cancel a deploy at any stage before it goes live.',
-          ]} aside={<LogPreview title="Deploy log" lines={`==> Starting container (memory 512 MB, cpu 0.50)\n==> Waiting for the app to respond on port 10000 at /healthz\nError: Cannot find module 'dotenv'\n==> Deployment failed: Container exited (code 1) during startup\n==> Previous deploy a41c9e2 is still live`} />} />
+          ]} aside={<LogPreview title="Deploy log" lines={`==> Starting container (memory 512 MB, cpu 1.00)\n==> Waiting for the app to respond on port 10000 at /healthz\nError: Cannot find module 'dotenv'\n==> Deployment failed: Container exited (code 1) during startup\n==> Previous deploy a41c9e2 is still live`} />} />
         </Band>
         <CTABand title="See it on your own code" secondary={{ label: 'Deploy docs', href: '/docs/deploys' }} />
       </>

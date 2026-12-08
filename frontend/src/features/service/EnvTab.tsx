@@ -8,7 +8,6 @@ import { Card } from '@astryxdesign/core/Card'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
-import { Switch } from '@astryxdesign/core/Switch'
 import { Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -27,10 +26,9 @@ export function EnvTab({ serviceId }: { serviceId: string }) {
   const vars = useQuery({ queryKey: ['env', serviceId], queryFn: () => get<EnvVar[]>(`/api/services/${serviceId}/env`) })
   const [key, setKey] = useState('')
   const [value, setValue] = useState('')
-  const [secret, setSecret] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
-    mutationFn: () => put<EnvVar>(`/api/services/${serviceId}/env`, { key, value, is_secret: secret }),
+    mutationFn: () => put<EnvVar>(`/api/services/${serviceId}/env`, { key, value, is_secret: true }),
     onSuccess: () => {
       setKey('')
       setValue('')
@@ -48,7 +46,7 @@ export function EnvTab({ serviceId }: { serviceId: string }) {
   return (
     <VStack gap={4}>
       <Banner status="info" title="Changes apply on the next deploy"
-        description="Values are encrypted at rest. Secret values cannot be viewed again after saving; enter a new value to replace one." />
+        description="Values are encrypted at rest and cannot be viewed again after saving; enter a new value to replace one." />
       <Card>
         <Form onSubmit={() => !keyError && key && save.mutate()} gap={3}>
           <Text weight="semibold">Add or replace a variable</Text>
@@ -56,12 +54,8 @@ export function EnvTab({ serviceId }: { serviceId: string }) {
           <HStack gap={3} wrap="wrap" vAlign="end">
             <TextInput label="Key" value={key} onChange={(v) => setKey(v.trim())} placeholder="DATABASE_URL" width={240}
               status={keyError ? { type: 'error', message: keyError } : undefined} />
-            {secret ? (
-              <PasswordInput label="Value" value={value} onChange={setValue} width={260} autoComplete="off" noun="value" />
-            ) : (
-              <TextInput label="Value" value={value} onChange={setValue} width={260} autoComplete="off" />
-            )}
-            <Switch label="Secret" value={secret} onChange={setSecret} />
+            {/* Every value is stored as a secret; the eye button shows what you typed before saving. */}
+            <PasswordInput label="Value" value={value} onChange={setValue} width={260} autoComplete="off" noun="value" />
             <Button type="submit" label="Save" variant="primary" isLoading={save.isPending} isDisabled={!key || !!keyError} />
           </HStack>
         </Form>

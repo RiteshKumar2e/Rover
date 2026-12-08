@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Play, RotateCw, Rocket, Square } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
@@ -48,6 +49,10 @@ import { usePageMeta } from '../../lib/usePageMeta'
 
 const TABS = ['overview', 'events', 'deploys', 'logs', 'metrics', 'environment', 'domains', 'settings'] as const
 type TabKey = (typeof TABS)[number]
+const DEPLOY_PHASE: Record<string, string> = {
+  queued: 'Queued', preparing: 'Preparing (clone and detect)', building: 'Building the image', deploying: 'Starting the new version',
+}
+
 const TAB_LABEL: Record<TabKey, string> = {
   overview: 'Overview', events: 'Events', deploys: 'Deploys', logs: 'Logs', metrics: 'Metrics',
   environment: 'Environment', domains: 'Domains', settings: 'Settings',
@@ -469,6 +474,16 @@ export function ServiceDetailPage() {
                 </>
               }
             />
+            {busy && latest ? (
+              // A deploy is running: say so at the top of every tab, with what it is doing right now.
+              <Banner status="info" icon={<Spinner size="sm" label="Deploy in progress" />}
+                title={`${DEPLOY_PHASE[latest.status] ?? 'Deploying'} · ${shortSha(latest.commit_sha) || latest.id.slice(0, 8)}`}
+                description={<VStack gap={2}>
+                  <Text type="supporting">The current version keeps serving until the new one passes its health check.</Text>
+                  <ProgressBar label="Deploy progress" isLabelHidden isIndeterminate />
+                </VStack>}
+                endContent={<Button label="View logs" size="sm" onClick={() => openLogs(latest.id)} />} />
+            ) : null}
             <TabList value={tab} onChange={setTab} hasDivider>
               {TABS.map((t) => <Tab key={t} value={t} label={TAB_LABEL[t]} />)}
             </TabList>
