@@ -442,7 +442,10 @@ def oauth_callback(provider: str, request: Request, code: str | None = None, sta
             except SignupNotAllowed:
                 db.rollback()
                 return _login_redirect("not_invited")
-            if provider in OAUTH_EMAIL_CODE:
+            if user.suspended_at is not None:
+                db.rollback()
+                resp = _login_redirect("suspended")
+            elif provider in OAUTH_EMAIL_CODE:
                 # Second step: no session yet. Email a code; the sign-in page asks for it.
                 db.commit()  # keep the (new) account and provider link
                 code = _issue_otp(db, user, "login_otp")

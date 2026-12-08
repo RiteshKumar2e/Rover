@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,12 @@ from app.security.crypto import hash_token, new_token
 SESSION_COOKIE = "rover_session"
 
 
+SUSPENDED_MESSAGE = "This account is suspended. Contact support if you think this is a mistake."
+
+
 def create_session(db: Session, user: User, request: Request, response: Response) -> None:
+    if user.suspended_at is not None:  # every sign-in path ends here
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SUSPENDED_MESSAGE)
     s = get_settings()
     token = new_token()
     db.add(UserSession(
@@ -49,7 +54,7 @@ def lookup_session_user(db: Session, token: str | None) -> User | None:
     if row is None:
         return None
     sess, user = row
-    if sess.revoked_at is not None or user.deleted_at is not None:
+    if sess.revoked_at is not None or user.deleted_at is not None or user.suspended_at is not None:
         return None
     expires = sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=utcnow().tzinfo)
     if expires <= utcnow():

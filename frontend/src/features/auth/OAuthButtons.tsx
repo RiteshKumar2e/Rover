@@ -32,6 +32,7 @@ const PROVIDERS = [
 export const OAUTH_ERRORS: Record<string, string> = {
   oauth_not_configured: 'That sign-in method isn’t set up on this Rover installation.',
   oauth_cancelled: 'Sign-in was cancelled.',
+  suspended: 'This account is suspended. Contact support if you think this is a mistake.',
   not_invited: 'Rover is in private beta and this account is not on the invite list. Ask the operator for an invite.',
   oauth_state: 'The sign-in link expired or was opened in another browser. Please try again.',
   oauth_unverified: 'That account’s email address isn’t verified with the provider. Verify it there, or sign up with email and password.',

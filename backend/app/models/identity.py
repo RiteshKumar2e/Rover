@@ -18,6 +18,9 @@ class User(IdMixin, TimestampMixin, SoftDeleteMixin, Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     github_user_id: Mapped[int | None] = mapped_column(unique=True)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Set by a platform admin: the account cannot sign in and its projects are suspended.
+    suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    suspended_reason: Mapped[str | None] = mapped_column(String(500))
 
     memberships: Mapped[list[OrganizationMember]] = relationship(back_populates="user")
 
