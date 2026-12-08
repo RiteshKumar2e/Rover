@@ -251,7 +251,7 @@ function UserMenu({ compact }: { compact: boolean }) {
         ? { renderTrigger: (props: object) => <IconButton {...props} label={`Account menu for ${label}`} variant="ghost"
             icon={<Icon icon={UserRound} />} /> }
         : { button: { label, variant: 'ghost' as const, size: 'sm' as const } })}
-      alignment="end" menuWidth={240}>
+      alignment="end" menuWidth={240} menuMaxHeight={640} className="user-menu">
       <DropdownMenuItem className="user-menu-email" label={me?.user.email ?? ''} description="Signed in" isDisabled />
       <DropdownMenuDivider />
       {compact && (me?.organizations.length ?? 0) > 1 ? (

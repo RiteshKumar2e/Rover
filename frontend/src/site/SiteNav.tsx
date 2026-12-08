@@ -87,7 +87,7 @@ export function ThemeToggle() {
   const { mode, setMode } = useThemeMode()
   const Glyph = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor
   return (
-    <DropdownMenu alignment="end" menuWidth={200}
+    <DropdownMenu alignment="end" menuWidth={200} menuMaxHeight={640} className="user-menu"
       renderTrigger={(props: object) => (
         <button type="button" {...props} className="theme-trigger" aria-label={`Theme: ${THEME_LABEL[mode]}`}>
           <Glyph size={17} aria-hidden="true" /><ChevronDown size={14} aria-hidden="true" className="theme-trigger__chev" />
