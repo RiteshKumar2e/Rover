@@ -29,6 +29,7 @@ from app.models.base import utcnow
 from app.security.crypto import decrypt, encrypt
 from app.services import state_machine as sm
 from app.services.audit import audit, notify
+from app.services.ops_alerts import deployment_alert, service_alert
 from app.services.quotas import instance_limits, record_usage, usage_report
 from app.services.edge import generated_cert_status
 from app.workers.logsink import LogSink
@@ -729,6 +730,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         deploy_log.flush()
         if workdir:
             shutil.rmtree(workdir, ignore_errors=True)
+        deployment_alert(deployment_id)  # after the flush, so the email sees every warning
 
 
 def _fail(deployment_id: str, svc_id: str, target: str, message: str, job_id: str | None) -> None:
@@ -879,7 +881,7 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             return "missing"
         name = _current_container(db, svc)
         sink = LogSink(svc.id, svc.current_deployment_id, "deploy")
-        ok = True
+        ok, failure = True, ""
         # Every status recorded below is what Docker reported after the action, never assumed.
         if kind == "stop_service" and name:
             try:
@@ -890,7 +892,8 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
                 sink.step(f"Service stopped (Docker reports {st.status.value})")
             except RuntimeOperationError as exc:
                 ok = False
-                sink.step(f"Stop failed: {exc}", "error")
+                failure = f"Stop failed: {exc}"
+                sink.step(failure, "error")
         elif kind == "start_service" and name:
             try:
                 rt.start_runtime(name)
@@ -903,7 +906,8 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
                 ok = False
                 if exc.state is not None and exc.state.status.value == "crashed":
                     svc.status = "failed"
-                sink.step(f"Service failed to start: {exc}", "error")
+                failure = f"Service failed to start: {exc}"
+                sink.step(failure, "error")
         elif kind == "restart_service" and name:
             try:
                 rt.restart_runtime(name)
@@ -914,7 +918,8 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
                 if exc.state is not None and exc.state.status.value == "crashed":
                     svc.status = "failed"
                     write_route(svc.slug, [], None)
-                sink.step(f"Restart failed: {exc}", "error")
+                failure = f"Restart failed: {exc}"
+                sink.step(failure, "error")
         elif kind == "delete_service":
             if name:
                 try:
@@ -927,6 +932,8 @@ def lifecycle(kind: str, service_id: str, job_id: str | None = None) -> str:
             prune_images(eng, svc.slug.split("-deleted-")[0], keep=set(), retain=0)
         db.commit()
         sink.flush()
+    if not ok:
+        service_alert(service_id, kind.replace("_service", ""), failure)
     _set_job(job_id, status="succeeded" if ok else "failed", finished_at=utcnow())
     return "ok" if ok else "failed"
 

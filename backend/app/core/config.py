@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # Where contact-form messages are emailed (they are always stored in the database).
     contact_inbox: str = Field(default="", alias="CONTACT_INBOX")
     email_from: str = Field(default="Rover <no-reply@localhost>", alias="EMAIL_FROM")
+    # Operator alerts: every failed deploy, deploy warning and failed service start/restart of any user
+    # is emailed here (comma-separated for several inboxes). Empty turns the alerts off.
+    alert_inbox: str = Field(default="", alias="ALERT_INBOX")
 
     # GitHub App (least privilege: contents:read, metadata:read, commit statuses:write).
     github_app_id: str = Field(default="", alias="GITHUB_APP_ID")

@@ -177,3 +177,53 @@ def reset_password(email: str, link: str, hours: int) -> Email:
                  f"It expires in {hours} hour{'s' if hours != 1 else ''}. "
                  "If you didn't request this, ignore this email; your password keeps working.")
     return Email("Reset your Rover password", text, html)
+
+
+def _detail_rows(rows: list[tuple[str, str]]) -> str:
+    cells = "".join(
+        f'<tr><td style="padding:7px 12px;font:700 13px/1.4 {FONT};color:#475569;white-space:nowrap;vertical-align:top;'
+        f'border-bottom:1px solid #EEF2F6;">{escape(k)}</td>'
+        f'<td style="padding:7px 12px;font:400 13px/1.4 {FONT};color:#0F172A;word-break:break-word;'
+        f'border-bottom:1px solid #EEF2F6;">{escape(v or "-")}</td></tr>' for k, v in rows)
+    return f"""
+          <tr><td style="padding:0 32px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #E2E8F0;border-radius:10px;">{cells}</table>
+          </td></tr>"""
+
+
+def operator_alert(*, level: str, headline: str, messages: list[str], details: list[tuple[str, str]],
+                   log_tail: list[str], link: str) -> Email:
+    """Sent to the operator (ALERT_INBOX) when a user's deploy or service action fails or warns."""
+    is_error = level == "error"
+    colour, tint, label = ("#E03131", "#FFF5F5", "ERROR") if is_error else ("#F08C00", "#FFF9DB", "WARNING")
+    items = "".join(
+        f'<tr><td style="padding:10px 12px;background:{tint};border-left:4px solid {colour};border-radius:6px;'
+        f'font:400 13.5px/1.5 {FONT};color:#1E293B;word-break:break-word;">{escape(m)}</td></tr>'
+        f'<tr><td style="height:8px;line-height:8px;font-size:0;">&nbsp;</td></tr>' for m in messages)
+    middle = f"""
+          <tr><td align="center" style="padding:0 32px 16px;">
+            <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{colour};font:700 12px/1 {FONT};letter-spacing:1px;color:#FFFFFF;">{label}</span>
+          </td></tr>
+          <tr><td style="padding:0 32px 8px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{items}</table>
+          </td></tr>""" + _detail_rows(details)
+    if log_tail:
+        middle += f"""
+          <tr><td style="padding:18px 32px 6px;font:700 13px/1 {FONT};color:#475569;">Last log lines</td></tr>
+          <tr><td style="padding:0 32px;">
+            <div style="background:#0F172A;border-radius:8px;padding:12px;font:400 12px/1.5 {MONO};color:#E2E8F0;white-space:pre-wrap;word-break:break-all;">{escape(chr(10).join(log_tail))}</div>
+          </td></tr>"""
+    middle += _button("Open in Rover", link, None, top=22)
+    html = _layout(
+        preheader=f"{label}: {headline}",
+        title=headline,
+        intro=f"A user's service on Rover reported {'an error' if is_error else 'a warning'}. Details below.",
+        middle=middle,
+        instruction="This alert goes to the Rover operator only, never to the user.",
+        safety="You get these because ALERT_INBOX is set on this Rover installation.",
+        icon="shield.png",
+    )
+    text = _text(f"[{label}] {headline}", "", *[f"- {m}" for m in messages], "",
+                 *[f"{k}: {v or '-'}" for k, v in details], "",
+                 *(["Last log lines:", *log_tail, ""] if log_tail else []), link)
+    return Email(f"[Rover {label.lower()}] {headline}", text, html)

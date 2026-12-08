@@ -746,3 +746,73 @@ def test_app_that_stops_for_a_missing_secret_key_gets_one_and_goes_live(user, jo
         assert db.query(EnvironmentVariable).filter_by(service_id=svc_id, key="SECRET_KEY").one().is_secret
         logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id))
     assert "SECRET_KEY was not set, so Rover generated a random value" in logs
+
+
+@pytest.fixture
+def alerts(monkeypatch):
+    from app.services import email as email_svc
+    monkeypatch.setattr(get_settings(), "alert_inbox", "ops@example.test")
+    email_svc.OUTBOX.clear()
+    return lambda: [m for m in email_svc.OUTBOX if m["To"] == "ops@example.test"]
+
+
+def test_failed_deploy_emails_the_operator_with_user_and_reason(user, jobs, docker, alerts):
+    docker.crash_on_run = True
+    svc_id, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "failed"
+    [mail] = alerts()
+    assert mail["Subject"].startswith("[Rover error]") and "deploy failed" in mail["Subject"]
+    text = mail.get_body(("plain",)).get_content()
+    with SessionLocal() as db:
+        from app.models import User
+        owner = db.get(User, db.get(Deployment, dep_id).created_by_id)
+    assert owner.email in text and dep_id in text and "Container exited" in text
+    assert "Last log lines:" in text
+    assert mail.get_body(("html",)) is not None and "ERROR" in mail.get_body(("html",)).get_content()
+    assert f"/dashboard/services/{svc_id}" in text
+
+
+def test_clean_deploy_sends_no_alert_but_warnings_do(user, jobs, docker, alerts, monkeypatch):
+    _, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    assert alerts() == []
+    with SessionLocal() as db:
+        db.add(LogLine(service_id=db.get(Deployment, dep_id).service_id, deployment_id=dep_id, stream="build",
+                       level="warn", message="==> SECRET_KEY was not set, so Rover generated a random value"))
+        db.add(LogLine(service_id=db.get(Deployment, dep_id).service_id, deployment_id=dep_id, stream="build",
+                       level="warn", message="npm WARN deprecated glob@7"))  # build noise never alerts
+        db.commit()
+    from app.services.ops_alerts import deployment_alert
+    deployment_alert(dep_id)
+    [mail] = alerts()
+    text = mail.get_body(("plain",)).get_content()
+    assert mail["Subject"].startswith("[Rover warning]") and "SECRET_KEY was not set" in text
+    assert "npm WARN" not in text
+
+
+def test_failed_service_start_emails_the_operator(user, jobs, docker, alerts):
+    svc_id, dep_id = _queued(user, jobs)
+    pipeline.build_and_deploy(dep_id)
+    pipeline.lifecycle("stop_service", svc_id)
+    docker_start = docker.run
+
+    def crashing(args, **kw):
+        res = docker_start(args, **kw)
+        if args[:2] == ["docker", "start"]:
+            docker.container_running = False
+        return res
+    docker.run = crashing
+    assert pipeline.lifecycle("start_service", svc_id) == "failed"
+    [mail] = alerts()
+    assert "start failed" in mail["Subject"] and "Service failed to start" in mail.get_body(("plain",)).get_content()
+
+
+def test_alert_email_failure_never_changes_the_deploy(user, jobs, docker, alerts, monkeypatch):
+    from app.services import ops_alerts
+
+    def boom(*a, **k):
+        raise OSError("smtp down")
+    monkeypatch.setattr(ops_alerts, "send_email", boom)
+    docker.crash_on_run = True
+    _, dep_id = _queued(user, jobs)
+    assert pipeline.build_and_deploy(dep_id) == "failed"
