@@ -51,9 +51,15 @@ def alice_world(tenants):  # noqa: F811
         dep = db.query(Deployment).filter_by(service_id=sid).first()
         domain = db.query(Domain).filter_by(service_id=sid, kind="custom").first()
         project_id = db.get(Service, sid).project_id
+        from app.models import ContactMessage, OrganizationMember
+        alice_id = db.query(OrganizationMember).filter_by(organization_id=a["org_id"]).first().user_id
+        msg = ContactMessage(name="Alice", email="alice@example.com", topic="support", message="alice/app help")
+        db.add(msg)
+        db.commit()
+        message_id = msg.id
     ids = {"org_id": a["org_id"], "project_id": project_id, "service_id": sid, "deployment_id": dep.id,
            "key": "ALICE_KEY", "domain_id": domain.id, "installation_pk": a["inst"],
-           "region_id": "local", "slug": "free"}
+           "region_id": "local", "slug": "free", "user_id": alice_id, "message_id": message_id}
     return a, b, ids
 
 
