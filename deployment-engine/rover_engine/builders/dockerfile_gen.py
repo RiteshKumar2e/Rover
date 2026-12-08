@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_NODE = "22"
+# A shell command that runs a JavaScript package tool (npm ci, npx vite, yarn build, pnpm i ...).
+_USES_JS_TOOL = re.compile(r"(^|&&|;|\|\||\s)(npm|npx|pnpm|yarn|corepack)\s")
 DEFAULT_PYTHON = "3.12"
 DEFAULT_GO = "1.23"
 DEFAULT_RUST = "1"
@@ -212,9 +214,21 @@ def render_dockerfile(spec: BuildSpec) -> str:
             f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover && chown rover:rover /app",
             "RUN python -m venv /opt/venv && chown -R rover:rover /opt/venv",
             "ENV PATH=/opt/venv/bin:$PATH",
-            source,
-            "USER rover",
         ]
+        if _USES_JS_TOOL.search(f" {spec.build_command} ; {spec.start_command} "):
+            # The build command builds a front-end itself (e.g. `pip install ... && cd frontend && npm ci && npm
+            # run build`, as on Railway): bring Node.js, npm and corepack (yarn, pnpm) into the Python image.
+            node_image = f"node:{_major(None, DEFAULT_NODE, r'[0-9]+')}-bookworm-slim"
+            lines += [
+                f"COPY --from={node_image} /usr/local/bin/node /usr/local/bin/node",
+                f"COPY --from={node_image} /usr/local/lib/node_modules /usr/local/lib/node_modules",
+                "RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm"
+                " && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx"
+                " && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack"
+                " && (corepack enable || true) && node --version && npm --version",
+                "ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            ]
+        lines += [source, "USER rover"]
         if spec.build_command:
             lines.append(_with_build_env(spec.build_command, uid=RUNTIME_UID))
         if spec.post_build_command:

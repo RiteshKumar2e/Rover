@@ -19,7 +19,8 @@ READ_FILES = ("Dockerfile", "package.json", ".nvmrc", ".yarnrc.yml", "angular.js
               "pyproject.toml", "Pipfile", "setup.py", ".python-version", "runtime.txt", "manage.py", "main.py",
               "app.py", "server.py", "application.py", "wsgi.py", "asgi.py", "app/main.py", "app/__init__.py",
               "src/main.py", "src/app.py", "api/main.py", "go.mod", "Cargo.toml", "pom.xml", "build.gradle",
-              "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "index.html")
+              "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "index.html",
+              "railway.toml", "railway.json", "render.yaml", "Procfile")
 # Directory names that never hold the deployable app.
 IGNORED_DIRS = {"node_modules", ".git", "vendor", "dist", "build", "target", ".next", "out", "coverage", ".venv", "venv",
                 "__pycache__", "test", "tests", "__tests__", "fixtures", "examples", "example", "docs", "e2e", ".github",

@@ -491,18 +491,80 @@ BY_RUNTIME: dict[str, Detector] = {"docker": detect_docker, "node": _detect_node
                                    "go": detect_go, "rust": detect_rust, "java": detect_java}
 
 
+def _first_line_value(text: str, key: str) -> str:
+    m = re.search(rf"^\s*-?\s*{key}\s*:\s*(.+?)\s*$", text, re.MULTILINE)
+    return m.group(1).strip().strip("'\"") if m else ""
+
+
+def platform_commands(repo: RepoView) -> tuple[str, str, list[str]]:
+    """Build and start commands the repository already declares for another host (Railway, Render, Heroku):
+    (build, start, files they came from). The author wrote and tested these, so they beat a guess."""
+    build = start = ""
+    sources: list[str] = []
+    text = repo.read_text("railway.toml")
+    if text:
+        try:
+            cfg = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            cfg = {}
+        b, s = (cfg.get("build") or {}).get("buildCommand"), (cfg.get("deploy") or {}).get("startCommand")
+        if isinstance(b, str) or isinstance(s, str):
+            build, start = (b if isinstance(b, str) else ""), (s if isinstance(s, str) else "")
+            sources.append("railway.toml")
+    text = repo.read_text("railway.json")
+    if text and not (build and start):
+        try:
+            cfg = json.loads(text)
+        except json.JSONDecodeError:
+            cfg = {}
+        if isinstance(cfg, dict):
+            b, s = (cfg.get("build") or {}).get("buildCommand"), (cfg.get("deploy") or {}).get("startCommand")
+            if (isinstance(b, str) and not build) or (isinstance(s, str) and not start):
+                build = build or (b if isinstance(b, str) else "")
+                start = start or (s if isinstance(s, str) else "")
+                sources.append("railway.json")
+    text = repo.read_text("render.yaml")
+    if text and not (build and start):
+        b, s = _first_line_value(text, "buildCommand"), _first_line_value(text, "startCommand")
+        if (b and not build) or (s and not start):
+            build, start = build or b, start or s
+            sources.append("render.yaml")
+    text = repo.read_text("Procfile")
+    if text and not start:
+        procs = dict(re.findall(r"^(\w+)\s*:\s*(.+?)\s*$", text, re.MULTILINE))
+        if procs.get("web"):
+            start = f"{procs['release']} && {procs['web']}" if procs.get("release") else procs["web"]
+            sources.append("Procfile")
+    return build.strip(), start.strip(), sources
+
+
+def _with_platform_commands(repo: RepoView, result: Detection | None) -> Detection | None:
+    if result is None or result.runtime == "docker" or not result.supported:
+        return result
+    build, start, sources = platform_commands(repo)
+    if not sources:
+        return result
+    if build:
+        result.build_command = build
+    if start:
+        result.start_command = start
+    result.evidence = [*result.evidence, *sources]
+    result.notes = [*result.notes, f"Build and start commands taken from {', '.join(sources)}"]
+    return result
+
+
 def detect(repo: RepoView) -> Detection | None:
     for detector in DETECTORS:
         result = detector(repo)
         if result is not None:
-            return result
+            return _with_platform_commands(repo, result)
     return None
 
 
 def detect_for_runtime(repo: RepoView, runtime: str) -> Detection | None:
     """Suggestions for a runtime the user picked; None when that runtime's files are missing."""
     fn = BY_RUNTIME.get(runtime)
-    return fn(repo) if fn else None
+    return _with_platform_commands(repo, fn(repo)) if fn else None
 
 
 # pnpm major that writes each lockfileVersion (the newest pnpm can refuse older lockfiles/settings).

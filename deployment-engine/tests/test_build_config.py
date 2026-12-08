@@ -458,3 +458,39 @@ def test_next_compiler_download_is_cached_and_telemetry_is_off():
     df = render_dockerfile(BuildSpec(runtime="node", build_command="npm run build", cache_key="org1"))
     assert "id=rover-org1-next-swc,target=/home/rover/.cache/next-swc" in df
     assert "NEXT_TELEMETRY_DISABLED=1" in df
+
+
+_DJANGO_FILES = {"manage.py": "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'isekai_tracker.settings')\n",
+                 "requirements.txt": "Django==6.0\ngunicorn\n"}
+_RAILWAY_TOML = """[build]
+buildCommand = "pip install -r requirements.txt && cd frontend && npm ci && npm run build && cd .. && python manage.py collectstatic --noinput"
+
+[deploy]
+startCommand = "python manage.py migrate && gunicorn isekai_tracker.wsgi --log-file -"
+"""
+
+
+def test_commands_declared_for_railway_render_or_heroku_are_suggested():
+    d = detect(DictRepo({**_DJANGO_FILES, "railway.toml": _RAILWAY_TOML}))
+    assert d.framework == "django" and "railway.toml" in d.evidence
+    assert d.build_command.endswith("npm run build && cd .. && python manage.py collectstatic --noinput")
+    assert d.start_command == "python manage.py migrate && gunicorn isekai_tracker.wsgi --log-file -"
+    railway_json = json.dumps({"deploy": {"startCommand": "gunicorn app.wsgi"}})
+    d = detect(DictRepo({**_DJANGO_FILES, "railway.json": railway_json}))
+    assert d.start_command == "gunicorn app.wsgi" and d.build_command == "pip install -r requirements.txt"
+    render = "services:\n  - type: web\n    buildCommand: ./build.sh\n    startCommand: gunicorn x.wsgi\n"
+    d = detect(DictRepo({**_DJANGO_FILES, "render.yaml": render}))
+    assert (d.build_command, d.start_command) == ("./build.sh", "gunicorn x.wsgi")
+    d = detect(DictRepo({**_DJANGO_FILES, "Procfile": "release: python manage.py migrate\nweb: gunicorn x.wsgi\n"}))
+    assert d.start_command == "python manage.py migrate && gunicorn x.wsgi" and "Procfile" in d.evidence
+    assert detect(DictRepo({**_DJANGO_FILES, "railway.toml": "not = [toml"})).start_command.startswith("gunicorn isekai")
+
+
+def test_python_build_command_that_runs_npm_gets_node_in_the_image():
+    df = render_dockerfile(BuildSpec(runtime="python", start_command="gunicorn x.wsgi",
+                                     build_command="pip install -r requirements.txt && cd frontend && npm ci && npm run build"))
+    assert "COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node" in df
+    assert df.index("/usr/local/bin/npm") < df.index("USER rover") < df.index("npm run build")
+    plain = render_dockerfile(BuildSpec(runtime="python", build_command="pip install -r requirements.txt",
+                                        start_command="gunicorn x.wsgi"))
+    assert "node" not in plain
