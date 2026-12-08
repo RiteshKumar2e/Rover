@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { VStack } from '@astryxdesign/core/VStack'
 
 interface QueryLike<T> {
@@ -11,7 +11,7 @@ interface QueryLike<T> {
   refetch: () => unknown
 }
 
-/** Renders loading skeletons, a retryable error, or the content. */
+/** Renders a loading spinner, a retryable error, or the content. */
 export function QueryState<T>({ query, rows = 3, children }: {
   query: QueryLike<T>
   rows?: number
@@ -19,10 +19,8 @@ export function QueryState<T>({ query, rows = 3, children }: {
 }) {
   if (query.isLoading) {
     return (
-      <VStack gap={2} aria-busy="true">
-        {Array.from({ length: rows }, (_, i) => (
-          <Skeleton key={i} index={i} height={40} />
-        ))}
+      <VStack hAlign="center" paddingBlock={rows > 1 ? 6 : 3} aria-busy="true">
+        <Spinner size="xl" label="Loading…" />
       </VStack>
     )
   }

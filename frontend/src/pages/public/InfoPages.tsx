@@ -7,7 +7,7 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Link } from '@astryxdesign/core/Link'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Section } from '@astryxdesign/core/Section'
-import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
@@ -100,7 +100,7 @@ export function StatusPage() {
     <Page>
       <PageHeader title="System status"
         description="Live checks from this Rover installation's API. Refreshed every 30 seconds." />
-      {health.isLoading ? <Skeleton height={80} /> : health.error || !health.data ? (
+      {health.isLoading ? <Spinner size="xl" label="Checking status…" /> : health.error || !health.data ? (
         <Banner status="error" title="The Rover API is not reachable" />
       ) : (
         <VStack gap={3}>
