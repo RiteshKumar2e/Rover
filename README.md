@@ -43,6 +43,7 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 | **Git-native deploys** | Deploy from a GitHub repository (with auto-deploy on push) or any public Git URL |
 | **Automatic build detection** | Detects runtime, package manager, root folder, and build/start commands, and shows the evidence for each suggestion |
 | **Isolated, reproducible builds** | Images are built on a dedicated BuildKit builder capped in memory and CPU, behind the egress firewall; build-time secrets never land in image layers |
+| **Fast redeploys** | An unchanged commit reuses its image (no build); dependencies install in their own cached layer, so a code-only change skips `npm ci`; images reach Docker through a private registry that moves only new layers |
 | **Hardened runtime** | Non-root, read-only filesystem, dropped capabilities, an init process for clean shutdown, resource limits and a dedicated network per service |
 | **Egress firewall** | Customer apps and builds can reach the internet but not the host, private networks or cloud metadata; re-applied automatically after a Docker restart |
 | **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
@@ -67,8 +68,13 @@ Every service is a managed server process; Rover has no static hosting.
 - **React, Vite, Vue, Angular, Astro, plain HTML:** a Node.js web service. Rover adds its production server
   (`node .rover/spa-server.mjs dist`), which serves the build output on `$PORT` with SPA fallback, MIME types,
   long-lived caching for hashed assets, `no-cache` HTML, gzip and graceful shutdown. Your repository gains no dependency.
-- **Next.js:** always `next start` (or your `npm start`); `output: 'export'` is not required.
-- **FastAPI / Flask / Django** run on Python, **Express / Fastify / NestJS** on Node.js.
+- **Next.js:** always `next start` (or your `npm start`); `output: 'export'` is not required. Pick **Next.js** in the
+  runtime list, or leave **Auto-detect**.
+- **Django:** pick **Django** in the runtime list, or leave **Auto-detect**. Rover starts it with gunicorn, builds a
+  bundled JavaScript front-end first (a `package.json` with a `build` script in `frontend/`, `client/`, `web/`, `ui/`,
+  `static_src/`, `assets/` or the root), runs `collectstatic` when `STATIC_ROOT` is set, and warns in the build log when
+  `ALLOWED_HOSTS` or `CSRF_TRUSTED_ORIGINS` leave out the service's address or the database is a SQLite file.
+- **FastAPI / Flask** run on Python, **Express / Fastify / NestJS** on Node.js.
 
 Ruby, PHP and other runtimes are detected but require a `Dockerfile`.
 
@@ -135,6 +141,7 @@ flowchart LR
         subgraph RP["Build and runtime plane"]
             W["worker<br/>deployment engine"]
             B{{"rover-builder<br/>BuildKit · 3 GB / 2 CPU"}}
+            RG[("rover-registry<br/>build images")]
             T["traefik<br/>gateway"]
             S["service containers<br/>(hardened)"]
             G["egress-guard<br/>firewall"]
@@ -148,6 +155,7 @@ flowchart LR
     API -- enqueue --> R --> W
     W --> DB
     W -- build --> B
+    B -- push --> RG -- "pull new layers" --> S
     W -- run --> S
     W -- routes --> T
     CF2 --> T --> S
@@ -171,7 +179,7 @@ flowchart LR
     class R queue
     class DB data
     class W engine
-    class B build
+    class B,RG build
     class T gateway
     class S svc
     class G guard
@@ -207,6 +215,7 @@ the only component with Docker access, picks it up.
 | **traefik** | Gateway for deployed services. Routes by host name, only after a health check passes | Container |
 | **egress-guard** | Applies the egress firewall ([`scripts/harden-worker-host.sh`](scripts/harden-worker-host.sh)) in the Docker host and re-applies it within 60 s if it disappears | Privileged container, host network |
 | **rover-builder** | BuildKit builder used for every customer build: `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` caps, on the firewalled `rover-build` network. Created by the worker on first build | Container (`buildx_buildkit_rover-builder0`) |
+| **rover-registry** | Private image registry on the `rover-build` network. The builder pushes each image there and Docker pulls only the layers it does not have, instead of receiving the whole image as a tarball. Password-protected (derived from `ROVER_SECRET_KEY`) so no build can read another service's image. Keeps each service's newest build; housekeeping frees the rest. Created by the worker on first build | Container on `127.0.0.1:5055` |
 | **cloudflared** | Public access: a named tunnel for `riteshkr.xyz` (`compose.edge.yml`), or a temporary Quick Tunnel (`tunnel` profile) | Container |
 | **Turso** | System of record: users, workspaces, projects, services, deployments, events and env-var metadata | Hosted (free tier) |
 
@@ -236,6 +245,20 @@ flowchart LR
 
 Every step is recorded. If a step fails, the deploy stops with a clear reason and **the previous live
 version keeps serving traffic**.
+
+**What makes a deploy fast**
+
+| | Effect |
+|---|---|
+| Same commit, build settings and build variables as an earlier deploy | That image is reused: no build at all |
+| `package.json` and the lockfile are copied before the source | A code-only change reuses the installed `node_modules` layer: no reinstall, and the layer is not moved again |
+| Package caches per workspace (npm, pnpm, yarn, Next.js compiler) | `npm ci --prefer-offline --no-audit --no-fund` installs from the cache; Next.js downloads its compiler once |
+| Next.js build cache per service | `next build` recompiles only what changed |
+| Build registry | Docker pulls only new layers (measured: 182 s → 68 s for an image of fresh layers; unchanged layers skipped) |
+
+The first deploy of an app still downloads all of its packages, so its time depends on the internet connection.
+Django and Python apps are checked on the service's public hostname before traffic switches: a release Django
+answers with *400 Bad Request* never replaces the live one.
 
 Further reading: [Architecture](docs/architecture.md) · [Security](docs/security.md) ·
 [Database](docs/database.md) · [Build configuration](docs/build-configuration.md) · [Regions](docs/regions.md)
@@ -362,6 +385,8 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 | `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
 | `ROVER_OCI_RUNTIME` | Sandboxed runtime for customer containers, e.g. `runsc` (gVisor) |
 | `ROVER_BUILDER` / `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` | Dedicated BuildKit builder (default `rover-builder` in compose) and its caps (`3g`, `2`); its network is behind the egress firewall |
+| `ROVER_BUILD_REGISTRY` / `ROVER_BUILD_REGISTRY_PORT` | Build registry container (default `rover-registry`) and its port on `127.0.0.1` (`5055`). Empty name = load each image as one tarball (slower) |
+| `GITHUB_APP_SLUG` | The GitHub App's URL name (`rover-deploy`, as in `github.com/apps/rover-deploy`). A display name such as `Rover Deploy` is converted automatically |
 | `ROVER_IPTABLES` | `iptables-nft` (default) or `iptables-legacy` for the `egress-guard` service |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Named tunnel for the permanent domain (`compose.edge.yml`) |
 | `GRAFANA_ADMIN_PASSWORD` | Required by the `monitoring` profile |
@@ -482,6 +507,14 @@ Once live, the service page shows its public URL: `https://<service>.riteshkr.xy
 > Your application **must listen on `0.0.0.0:$PORT`**. Frontend dev-server ports (such as Vite's 5173)
 > are never used in deployment.
 
+Every service also receives `ROVER_EXTERNAL_HOSTNAME` (e.g. `myapp.riteshkr.xyz`) and `ROVER_EXTERNAL_URL`, like
+Render's `RENDER_EXTERNAL_HOSTNAME`. A Django app can allow its own address with them:
+
+```python
+ALLOWED_HOSTS = [os.getenv("ROVER_EXTERNAL_HOSTNAME", "localhost")]
+CSRF_TRUSTED_ORIGINS = [os.getenv("ROVER_EXTERNAL_URL", "http://localhost")]
+```
+
 ---
 
 ## 10. Operating services
@@ -538,6 +571,12 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 | Deploy fails at the health check | The app must listen on `0.0.0.0:$PORT` and respond on the health-check path (default `/`) |
 | *"Outdated Optimize Dep"* in development | Vite rebuilt its dependency cache. Hard-refresh (Ctrl+Shift+R) or restart with `npm run dev -- --force` |
 | "Sign in with GitHub" fails after a tunnel restart | Update the OAuth callback URL printed by `start-tunnel.ps1` |
+| **Connect GitHub** opens a GitHub *404* | `GITHUB_APP_SLUG` must be the app's URL name (`github.com/apps/<slug>`). Rover converts a display name, but check the value after renaming the app |
+| Other users see *"is a private GitHub App"* | Make the app public: GitHub → Settings → Developer settings → GitHub Apps → your app → Advanced → **Make public** |
+| *"Could not determine the runtime"* | Choose **Auto-detect**, **Next.js**, **Django** or a runtime in the service settings and redeploy. An `auto` runtime always takes the detected one |
+| Django deploy fails with *"answers 400 Bad Request"* | The app's `ALLOWED_HOSTS` leaves out the service's address. Read it from the environment (see `ROVER_EXTERNAL_HOSTNAME` above) |
+| Dashboard shows *530* errors | Cloudflare cannot reach the tunnel, usually a dropped internet connection. It reconnects on its own; check `docker logs rover-edge-tunnel-1` |
+| Sign-in fails with *"couldn't complete sign-in"* and the API logs `Hrana: http error: timed out` | The Turso database is unreachable from this machine (outage or network). Retry when `curl https://<db>.turso.io/health` answers |
 
 ---
 
@@ -558,6 +597,7 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 **Builds**
 - Build-time environment variables are passed as BuildKit secrets and never written into image layers
 - Run on the dedicated `rover-builder` (default 3 GB / 2 CPUs) whose network is behind the same egress firewall
+- Images go through `rover-registry`, which requires a password build steps never see, so a build cannot read another service's image
 - Old images and build cache are pruned (`IMAGE_RETENTION`, hourly housekeeping)
 
 **Control-plane isolation**
