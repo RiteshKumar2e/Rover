@@ -635,6 +635,39 @@ class PythonWebPlan:
     post_build: str = ""          # e.g. Django collectstatic, after the build command
     warnings: list[str] = field(default_factory=list)
     django: bool = False
+    missing_env: list[str] = field(default_factory=list)  # settings stop the app at start without these
+
+
+# Set by Rover on every container, so settings may require them.
+RUNTIME_PROVIDED_ENV = frozenset({"PORT", "ROVER_EXTERNAL_HOSTNAME", "ROVER_EXTERNAL_URL", "ROVER_SERVICE",
+                                  "ROVER_DEPLOYMENT_ID"})
+# os.environ["X"] raises KeyError; django-environ's env("X") / env.str("X") and python-decouple's config("X")
+# raise when there is no default. Only plain module-level statements count: an indented one may sit in a
+# branch or a try block, and a line with `if`/`else`/`or` has its own fallback.
+_REQUIRED_ENV_RES = (
+    re.compile(r"\bos\.environ\[\s*['\"](\w+)['\"]\s*\]"),
+    re.compile(r"(?<![\w.])(?:env(?:\.\w+)?|config)\(\s*['\"](\w+)['\"]\s*(?:,\s*cast\s*=\s*\w+\s*)?\)"),
+)
+# NAME = os.getenv("X") / os.environ.get("X") followed by `if not NAME: raise ...`
+_ASSIGNED_ENV_RE = re.compile(
+    r"^(\w+)\s*=\s*os\.(?:getenv|environ\.get)\(\s*['\"](\w+)['\"]\s*(?:,\s*(?:None|''|\"\")\s*)?\)\s*$", re.MULTILINE)
+
+
+def required_env(settings: str) -> list[str]:
+    """Environment variables a Django settings module cannot start without (no default given)."""
+    names: list[str] = []
+    for line in settings.splitlines():
+        code = line.split("#", 1)[0]
+        if not code[:1].isalpha() or re.search(r"\b(if|else|or|try|except)\b", code):
+            continue
+        for rx in _REQUIRED_ENV_RES:
+            names += rx.findall(code)
+    for m in _ASSIGNED_ENV_RE.finditer(settings):
+        var, env_name = m.group(1), m.group(2)
+        after = settings[m.end():m.end() + 400]
+        if re.search(rf"^if\s+not\s+{var}\s*:\s*\n?\s*raise\b", after, re.MULTILINE):
+            names.append(env_name)
+    return list(dict.fromkeys(names))
 
 
 def _read(root: str, rel: str) -> str:
@@ -708,6 +741,7 @@ def python_web_plan(root: str, build_command: str, env: dict[str, str], hostname
     if not settings:
         return plan
     plan.django = True
+    plan.missing_env = [n for n in required_env(settings) if not env.get(n) and n not in RUNTIME_PROVIDED_ENV]
     if re.search(r"^STATIC_ROOT\s*=", settings, re.MULTILINE) and "collectstatic" not in (build_command or ""):
         plan.post_build = "python manage.py collectstatic --noinput"
     hosts = [h.lower() for h in hostnames if h]

@@ -207,7 +207,9 @@ def render_dockerfile(spec: BuildSpec) -> str:
             f"FROM python:{py}-slim",
             "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1",
             "WORKDIR /app",
-            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover",
+            # /app itself must belong to rover too (COPY --chown only covers what it copies), or the build
+            # command and collectstatic cannot create folders such as /app/staticfiles.
+            f"RUN groupadd -g {RUNTIME_UID} rover && useradd -u {RUNTIME_UID} -g rover -m rover && chown rover:rover /app",
             "RUN python -m venv /opt/venv && chown -R rover:rover /opt/venv",
             "ENV PATH=/opt/venv/bin:$PATH",
             source,

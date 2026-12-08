@@ -426,6 +426,13 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                         build_log.step(f"Django collects static files after the build: `{web.post_build}`")
                     for warning in web.warnings:
                         build_log.step(warning, "warn")
+                    if web.missing_env:
+                        # Stop before a build of several minutes whose container would crash at start anyway.
+                        names = ", ".join(web.missing_env)
+                        raise RuntimeError(
+                            f"Django settings need {names}, which {'is' if len(web.missing_env) == 1 else 'are'} "
+                            f"not set. Add {'it' if len(web.missing_env) == 1 else 'them'} under Environment "
+                            "and deploy again.")
                     snapshot["django"] = web.django
                 spec = BuildSpec(runtime=runtime, build_command=snapshot.get("build_command") or "",
                                  start_command=snapshot.get("start_command") or "",
@@ -551,8 +558,16 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 raise DeployCancelled()
             state = eng.inspect_state(new_container)
             if state is None or state.get("Status") in ("exited", "dead"):
-                eng.logs_since(new_container, None, deploy_log)
-                raise RuntimeError(f"Container exited (code {state.get('ExitCode') if state else '?'}) during startup")
+                crash_lines: list[str] = []
+
+                def _keep(line: str) -> None:
+                    crash_lines.append(line)
+                    deploy_log(line)
+
+                eng.logs_since(new_container, None, _keep)
+                reason = crash_reason(crash_lines)
+                raise RuntimeError(f"Container exited (code {state.get('ExitCode') if state else '?'}) during startup"
+                                   + (f": {reason}" if reason else ""))
             healthy, detail = http_health(new_container, port, health_path)
             if healthy:
                 break
@@ -1054,6 +1069,24 @@ def runtime_sweep() -> None:
 
 
 # Traefik counts the bytes of every request and response per route service (svc-<slug>@file).
+_DOCKER_TS_RE = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s?")
+_CRASH_LINE_RE = re.compile(r"^(?:[\w.]+\.)?(\w*(?:Error|Exception|Exit|ImproperlyConfigured))\b:?\s*(.*)$")
+
+
+def crash_reason(lines: list[str]) -> str:
+    """The last 'SomeError: message' line of a crashed app's output, for the failure summary.
+
+    Like `django.core.exceptions.ImproperlyConfigured: SECRET_KEY ... must be set.` becomes
+    `ImproperlyConfigured: SECRET_KEY ... must be set.`. Empty when nothing looks like an error.
+    """
+    for raw in reversed(lines):
+        line = _DOCKER_TS_RE.sub("", raw).strip()
+        m = _CRASH_LINE_RE.match(line)
+        if m and m.group(2):
+            return f"{m.group(1)}: {m.group(2)}"[:240]
+    return ""
+
+
 _TRAEFIK_BYTES_RE = re.compile(
     r'^traefik_service_(?:requests|responses)_bytes_total\{[^}]*\bservice="svc-([a-z0-9-]+)@file"[^}]*\}\s+(\S+)\s*$',
     re.M)

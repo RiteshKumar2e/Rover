@@ -659,3 +659,15 @@ def test_plan_cpu_above_the_host_is_capped_instead_of_failing_the_deploy(user, j
     with SessionLocal() as db:
         logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id))
     assert "this worker has 2; using 2" in logs
+
+
+def test_crash_reason_names_the_app_error():
+    lines = [
+        "2026-12-08T13:29:56.628501658Z   File \"/app/isekai_tracker/settings.py\", line 32, in <module>",
+        "2026-12-08T13:29:56.628510833Z django.core.exceptions.ImproperlyConfigured: SECRET_KEY environment variable must be set.",
+        "2026-12-08T13:29:56.628514950Z SECRET_KEY environment variable must be set.",
+        "2026-12-08T13:29:56.752903830Z [2026-12-08 13:29:56 +0000] [8] [ERROR] Reason: Worker failed to boot.",
+    ]
+    assert pipeline.crash_reason(lines) == "ImproperlyConfigured: SECRET_KEY environment variable must be set."
+    assert pipeline.crash_reason(["Error: Cannot find module '/app/server.js'"]) == "Error: Cannot find module '/app/server.js'"
+    assert pipeline.crash_reason(["listening on 3000", "[ERROR] boom"]) == ""
