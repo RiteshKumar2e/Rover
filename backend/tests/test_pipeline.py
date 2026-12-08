@@ -126,7 +126,7 @@ def test_successful_deploy_goes_live(user, jobs, docker):
     route = Path(get_settings().traefik_routes_dir, "api-server.yml").read_text()
     assert "Host(`api-server.onrover.test`)" in route and f"rover-svc-api-server-{dep_id[:8]}:10000" in route
     args = docker.run_args()
-    assert "--cap-drop=ALL" in args and "--read-only" in args and "--memory=512m" in args
+    assert "--cap-drop=ALL" in args and "--read-only" in args and "--memory=750m" in args  # free plan
     assert "postgres://secret-value" not in " ".join(args)
     build = next(c for c in docker.calls if c[:2] == ["docker", "build"])
     assert any(a.startswith("id=rover_env,src=") for a in build)  # env via BuildKit secret
