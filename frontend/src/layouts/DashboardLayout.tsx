@@ -4,7 +4,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, LayoutDashboard, MapPin, Monitor, Moon, Plug, Plus, Rocket, Server, Settings,
-  Sun, UserRound,
+  Sun, UserRound, Users,
 } from 'lucide-react'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -56,6 +56,7 @@ const NAV: { title: string; items: NavItem[]; adminOnly?: boolean }[] = [
     { label: 'Settings', href: '/dashboard/settings', icon: Settings },
   ] },
   { title: 'Administration', adminOnly: true, items: [
+    { label: 'Users', href: '/dashboard/admin/users', icon: Users },
     { label: 'Infrastructure', href: '/dashboard/infrastructure', icon: Activity },
     { label: 'Regions', href: '/dashboard/admin/regions', icon: MapPin },
   ] },

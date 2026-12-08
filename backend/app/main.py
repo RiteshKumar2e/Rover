@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from app.api.routes import auth, contact, git, github, infrastructure, platform, projects, regions, services
+from app.api.routes import admin_users, auth, contact, git, github, infrastructure, platform, projects, regions, services
 from app.core.config import get_settings
 from app.core.db import SessionLocal, engine
 
@@ -257,7 +257,7 @@ def create_app() -> FastAPI:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
 
-    for r in (auth.router, contact.router, regions.router, projects.router, services.router, platform.router, github.router, git.router, infrastructure.router):
+    for r in (auth.router, contact.router, regions.router, projects.router, services.router, platform.router, github.router, git.router, infrastructure.router, admin_users.router):
         app.include_router(r)
 
     # Added last, so it is the outermost layer: a shed request costs no other middleware work.

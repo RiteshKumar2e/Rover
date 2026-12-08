@@ -15,6 +15,35 @@ def test_infrastructure_is_for_operators_only(user, monkeypatch):
     assert c.get("/api/infrastructure").status_code == 200
 
 
+def test_admin_users_page_lists_accounts_without_secrets(user, jobs, monkeypatch):
+    from app.models import AuditLog
+    from tests.conftest import make_client, make_project, register, service_payload
+
+    c = user["client"]
+    p = make_project(c, user["org_id"])
+    c.post("/api/services", json=service_payload(p["id"]))
+    register(make_client(), email="bob@example.com", verify=False)
+
+    assert c.get("/api/admin/users").status_code == 403  # an ordinary signed-up user
+    monkeypatch.setattr(get_settings(), "platform_admins", "ada@example.com")
+    r = c.get("/api/admin/users")
+    assert r.status_code == 200
+    data = r.json()
+    by_email = {u["email"]: u for u in data["users"]}
+    ada, bob = by_email["ada@example.com"], by_email["bob@example.com"]
+    assert ada["is_admin"] and ada["email_verified"] and ada["sign_in_methods"] == ["password"]
+    assert ada["projects"] == 1 and ada["services"] == 1 and ada["deployments"] == 1 and ada["plan"] == "Rover Free"
+    assert ada["last_sign_in_at"] and ada["active_sessions"] >= 1
+    assert not bob["email_verified"] and bob["services"] == 0 and not bob["is_admin"]
+    assert data["summary"]["users"] == 2 and data["summary"]["verified"] == 1 and data["summary"]["new_last_7_days"] == 2
+    text = r.text.lower()
+    for secret in ("password_hash", "token", "ip_address", "$argon", "$2b$"):
+        assert secret not in text
+    with SessionLocal() as db:
+        assert db.query(AuditLog).filter_by(action="admin.users_viewed").count() == 1  # viewing is recorded
+    assert make_client().get("/api/admin/users").status_code == 401
+
+
 def test_oauth_account_sets_first_password_without_current(user):
     c = user["client"]
     with SessionLocal() as db:
