@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import secrets as token_source
 import shutil
 import tempfile
 import threading
@@ -25,9 +26,9 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, with_db_retry
 from app.models import Deployment, Domain, EnvironmentVariable, GitHubInstallation, LogLine, Service, ServiceMetric, WorkerJob
 from app.models.base import utcnow
-from app.security.crypto import decrypt
+from app.security.crypto import decrypt, encrypt
 from app.services import state_machine as sm
-from app.services.audit import notify
+from app.services.audit import audit, notify
 from app.services.quotas import instance_limits, record_usage, usage_report
 from app.services.edge import generated_cert_status
 from app.workers.logsink import LogSink
@@ -109,6 +110,46 @@ def registry_password() -> str:
     return hmac.new(get_settings().secret_key.encode(), b"rover-build-registry", hashlib.sha256).hexdigest()
 
 
+# Signing keys an app only needs to be random and stable (Django's SECRET_KEY and the like). When one is missing,
+# Rover makes one up instead of failing the deploy, like Render's generateValue. Keys for outside services
+# (STRIPE_SECRET_KEY, AWS_SECRET_ACCESS_KEY ...) are never invented: a random one would only fail later.
+_GENERATED_SECRET_RE = re.compile(
+    r"^(?:(?:DJANGO|APP|SITE|CRON|SESSION|JWT|SIGNING|CSRF|FLASK|AUTH|WEBHOOK)_)?SECRET(?:_KEY)?$")
+_SECRET_NAME_IN_TEXT_RE = re.compile(r"\b([A-Z0-9_]*SECRET[A-Z0-9_]*)\b")
+
+
+def provide_secret_keys(svc_id: str, names: list[str], env: dict[str, str], sinks: list[LogSink]) -> list[str]:
+    """Generate, save (encrypted, as a secret) and use a random value for each missing signing-key variable in
+    ``names``. Saved under Environment, so the value stays the same on later deploys (sessions survive)."""
+    wanted = [n for n in dict.fromkeys(names) if _GENERATED_SECRET_RE.match(n) and not env.get(n)]
+    if not wanted:
+        return []
+    with SessionLocal() as db:
+        svc = db.get(Service, svc_id)
+        for name in wanted:
+            value = token_source.token_urlsafe(50)
+            ev = db.scalar(select(EnvironmentVariable).where(EnvironmentVariable.service_id == svc_id,
+                                                             EnvironmentVariable.key == name))
+            if ev is None:
+                ev = EnvironmentVariable(service_id=svc_id, key=name, value_encrypted="")
+                db.add(ev)
+            ev.value_encrypted, ev.is_secret = encrypt(value), True
+            env[name] = value
+            for sink in sinks:  # never print the new value in build, deploy or runtime logs
+                sink.secrets = sorted({*sink.secrets, value}, key=len, reverse=True)
+        audit(db, "env.generated", org_id=svc.organization_id if svc else None, target_type="service",
+              target_id=svc_id, keys=wanted)
+        db.commit()
+    return wanted
+
+
+def _generated_warning(names: list[str]) -> str:
+    joined = ", ".join(names)
+    return (f"{joined} {'was' if len(names) == 1 else 'were'} not set, so Rover generated a random value and saved "
+            f"it as a secret under Environment (it stays the same on later deploys). Replace it there if the app "
+            "must share it with another system.")
+
+
 def _attachments() -> list[str]:
     s = get_settings()
     return [c for c in (s.traefik_container, s.worker_container) if c]
@@ -169,6 +210,27 @@ def build_key(secret: str, commit_sha: str, dockerfile: bytes, build_env: bytes,
     for part in (commit_sha.encode(), dockerfile, build_env, context.encode()):
         mac.update(len(part).to_bytes(8, "big") + part)
     return mac.hexdigest()[:40]
+
+
+# Variables that can change what a build produces: front-end values baked into the bundle and toolchain settings.
+_BUILD_VAR_RE = re.compile(
+    r"^(VITE_|NEXT_PUBLIC_|REACT_APP_|VUE_APP_|NUXT_PUBLIC_|PUBLIC_|EXPO_PUBLIC_|GATSBY_|NG_|STORYBOOK_|"
+    r"NODE_|NPM_|YARN_|PNPM_|BUN_|COREPACK_|PIP_|PYTHON|UV_|POETRY_|PIPENV_|GO|CGO_|CARGO_|RUST|JAVA_|MAVEN_|"
+    r"GRADLE_|BUILD_|CI$)", re.IGNORECASE)
+# Frameworks whose build may read any variable (server-rendered or statically generated pages).
+_READS_ALL_VARS_AT_BUILD = {"next", "nuxt", "astro", "sveltekit", "remix", "gatsby"}
+
+
+def build_env_for_key(env: dict[str, str], runtime: str, framework: str | None, commands: str) -> dict[str, str]:
+    """The part of the service's variables that decides whether an earlier image can be reused.
+
+    A variable only the running app reads (SECRET_KEY, DATABASE_URL, an API key) does not change the image, so
+    adding or changing one redeploys the existing image in seconds instead of rebuilding it. The build still
+    sees every variable; this only decides reuse. Dockerfile builds and frameworks that may read any variable
+    while building count them all, and so does any variable the build command names."""
+    if runtime == "docker" or (framework or "") in _READS_ALL_VARS_AT_BUILD:
+        return env
+    return {k: v for k, v in env.items() if _BUILD_VAR_RE.match(k) or re.search(rf"\b{re.escape(k)}\b", commands)}
 
 
 def http_health(host: str, port: int, path: str, host_header: str | None = None) -> tuple[bool, str]:
@@ -426,12 +488,16 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                         build_log.step(f"Django collects static files after the build: `{web.post_build}`")
                     for warning in web.warnings:
                         build_log.step(warning, "warn")
-                    if web.missing_env:
+                    generated = provide_secret_keys(svc_id, web.missing_env, env, [build_log, deploy_log])
+                    if generated:
+                        build_log.step(_generated_warning(generated), "warn")
+                    missing = [n for n in web.missing_env if n not in generated]
+                    if missing:
                         # Stop before a build of several minutes whose container would crash at start anyway.
-                        names = ", ".join(web.missing_env)
+                        names = ", ".join(missing)
                         raise RuntimeError(
-                            f"Django settings need {names}, which {'is' if len(web.missing_env) == 1 else 'are'} "
-                            f"not set. Add {'it' if len(web.missing_env) == 1 else 'them'} under Environment "
+                            f"Django settings need {names}, which {'is' if len(missing) == 1 else 'are'} "
+                            f"not set. Add {'it' if len(missing) == 1 else 'them'} under Environment "
                             "and deploy again.")
                     snapshot["django"] = web.django
                 spec = BuildSpec(runtime=runtime, build_command=snapshot.get("build_command") or "",
@@ -465,7 +531,9 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
                 db.commit()
             _move(deployment_id, sm.BUILDING, f"Building {runtime} image")
             image_ref = f"{s.image_prefix}/{slug}:{deployment_id[:12]}"
-            key = build_key(s.secret_key, sha, Path(dockerfile).read_bytes(), Path(env_file).read_bytes(),
+            key_env = build_env_for_key(env, runtime, detected.framework if detected and detected.runtime == runtime
+                                        else None, Path(dockerfile).read_text(encoding="utf-8", errors="replace"))
+            key = build_key(s.secret_key, sha, Path(dockerfile).read_bytes(), env_file_for_build(key_env).encode(),
                             os.path.relpath(build_context, checkout_dir))
             reused = eng.find_image(image_repository(slug), BUILD_KEY_LABEL, key)
             if reused and eng.tag_image(reused, image_ref):
@@ -553,6 +621,7 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         deadline = time.monotonic() + s.health_check_timeout_seconds
         deploy_log.step(f"Waiting for the app to respond on port {port} at {health_path}")
         healthy, detail, pause = False, "", 0.25
+        restarted = False
         while time.monotonic() < deadline:
             if should_cancel():
                 raise DeployCancelled()
@@ -566,6 +635,22 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
 
                 eng.logs_since(new_container, None, _keep)
                 reason = crash_reason(crash_lines)
+                # The app stopped because a signing key such as SECRET_KEY is missing (settings the pre-build
+                # check could not read): make one up, as before the build, and start the same image once more.
+                generated = [] if restarted else provide_secret_keys(
+                    svc_id, _SECRET_NAME_IN_TEXT_RE.findall("\n".join(crash_lines[-60:])), env,
+                    [build_log, deploy_log])
+                if generated:
+                    restarted = True
+                    deploy_log.step(_generated_warning(generated), "warn")
+                    run_env.update({n: env[n] for n in generated})
+                    eng.remove_container(new_container)
+                    deploy_log.step("Starting the container again with the generated value")
+                    eng.run_container(name=new_container, image_ref=image_ref, env=run_env, service_slug=slug,
+                                      profile=profile, labels={"rover.deployment": deployment_id}, on_line=deploy_log)
+                    deadline = time.monotonic() + s.health_check_timeout_seconds
+                    pause = 0.25
+                    continue
                 raise RuntimeError(f"Container exited (code {state.get('ExitCode') if state else '?'}) during startup"
                                    + (f": {reason}" if reason else ""))
             healthy, detail = http_health(new_container, port, health_path)

@@ -671,3 +671,78 @@ def test_crash_reason_names_the_app_error():
     assert pipeline.crash_reason(lines) == "ImproperlyConfigured: SECRET_KEY environment variable must be set."
     assert pipeline.crash_reason(["Error: Cannot find module '/app/server.js'"]) == "Error: Cannot find module '/app/server.js'"
     assert pipeline.crash_reason(["listening on 3000", "[ERROR] boom"]) == ""
+
+
+def test_only_variables_that_change_the_build_decide_image_reuse():
+    env = {"SECRET_KEY": "s", "DATABASE_URL": "postgres://x", "VITE_API_URL": "https://a", "NODE_ENV": "production",
+           "SENTRY_RELEASE": "1"}
+    assert pipeline.build_env_for_key(env, "python", "django", "RUN pip install -r requirements.txt") == {
+        "VITE_API_URL": "https://a", "NODE_ENV": "production"}
+    named = pipeline.build_env_for_key(env, "node", None, "RUN npm run build && echo $SENTRY_RELEASE")
+    assert "SENTRY_RELEASE" in named and "SECRET_KEY" not in named
+    assert pipeline.build_env_for_key(env, "docker", None, "") == env
+    assert pipeline.build_env_for_key(env, "node", "next", "") == env
+
+
+def _set_env(user, svc_id, key, value):
+    r = user["client"].put(f"/api/services/{svc_id}/env", json={"key": key, "value": value, "is_secret": True})
+    assert r.status_code == 200, r.text
+
+
+def test_a_new_runtime_variable_redeploys_the_built_image_but_a_bundled_one_rebuilds(user, jobs, docker):
+    svc_id, first = _queued(user, jobs)
+    assert pipeline.build_and_deploy(first) == "live"
+    builds = lambda: sum(1 for c in docker.calls if c[:2] == ["docker", "build"])  # noqa: E731
+    before = builds()
+    _set_env(user, svc_id, "API_TOKEN", "runtime-only-value")
+    assert pipeline.build_and_deploy(_deploy_again(user, svc_id)) == "live"
+    assert builds() == before  # reused: the image does not depend on API_TOKEN
+    _set_env(user, svc_id, "VITE_API_URL", "https://api.example.test")
+    assert pipeline.build_and_deploy(_deploy_again(user, svc_id)) == "live"
+    assert builds() == before + 1
+
+
+def test_missing_signing_key_is_generated_saved_and_masked(user, jobs):
+    from app.models import EnvironmentVariable
+    from app.security.crypto import decrypt
+    from app.workers.logsink import LogSink
+
+    svc_id, dep_id = _queued(user, jobs)
+    env: dict[str, str] = {}
+    sink = LogSink(svc_id, dep_id, "deploy", [])
+    made = pipeline.provide_secret_keys(svc_id, ["SECRET_KEY", "STRIPE_SECRET_KEY", "DJANGO_SECRET_KEY"], env, [sink])
+    assert made == ["SECRET_KEY", "DJANGO_SECRET_KEY"]  # an outside service's key is never invented
+    assert len(env["SECRET_KEY"]) >= 50 and env["SECRET_KEY"] != env["DJANGO_SECRET_KEY"]
+    assert env["SECRET_KEY"] in sink.secrets
+    with SessionLocal() as db:
+        ev = db.query(EnvironmentVariable).filter_by(service_id=svc_id, key="SECRET_KEY").one()
+        assert ev.is_secret and decrypt(ev.value_encrypted) == env["SECRET_KEY"]
+    again = {"SECRET_KEY": env["SECRET_KEY"]}
+    assert pipeline.provide_secret_keys(svc_id, ["SECRET_KEY"], again, []) == []  # set values are left alone
+
+
+def test_app_that_stops_for_a_missing_secret_key_gets_one_and_goes_live(user, jobs, docker):
+    from app.models import EnvironmentVariable
+
+    svc_id, dep_id = _queued(user, jobs)
+    real_run, runs = docker.run, []
+
+    def run(args, **kw):
+        if args[:2] == ["docker", "run"]:
+            runs.append(args)
+            result = real_run(args, **kw)
+            docker.container_running = len(runs) > 1  # the first start crashes, the second one works
+            return result
+        if args[:2] == ["docker", "logs"] and len(runs) == 1:
+            kw["on_line"]("2026-01-01T00:00:00Z django.core.exceptions.ImproperlyConfigured: "
+                          "SECRET_KEY environment variable must be set.")
+            return CommandResult(0)
+        return real_run(args, **kw)
+
+    docker.run = run
+    assert pipeline.build_and_deploy(dep_id) == "live"
+    assert len(runs) == 2
+    with SessionLocal() as db:
+        assert db.query(EnvironmentVariable).filter_by(service_id=svc_id, key="SECRET_KEY").one().is_secret
+        logs = " ".join(ln.message for ln in db.query(LogLine).filter_by(deployment_id=dep_id))
+    assert "SECRET_KEY was not set, so Rover generated a random value" in logs
