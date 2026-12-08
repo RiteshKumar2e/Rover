@@ -371,6 +371,8 @@ def test_django_app_with_a_react_frontend_gets_it_built_and_its_settings_checked
     assert "COPY --from=frontend --chown=rover:rover /src/ /app/" in df and "COPY --chown=rover:rover . ." not in df
     assert df.index("npm ci && npm run build") < df.index("FROM python:")
     assert df.index("pip install -r requirements.txt") < df.index("collectstatic --noinput ||")
+    # collectstatic runs as rover and creates /app/staticfiles, so /app itself must be rover's.
+    assert "-m rover && chown rover:rover /app" in df and df.index("chown rover:rover /app") < df.index("USER rover")
 
 
 def test_django_settings_read_from_the_environment_are_not_flagged_once_set(tmp_path):
@@ -387,6 +389,32 @@ def test_django_settings_read_from_the_environment_are_not_flagged_once_set(tmp_
     wildcard.mkdir()
     _django_repo(wildcard, "ALLOWED_HOSTS = ['.example.app']\n", frontend=False)
     assert python_web_plan(str(wildcard), "", {}, ["a.example.app"]).warnings == []
+
+
+_STRICT_SETTINGS = """import os
+ALLOWED_HOSTS = ['*']
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    raise ImproperlyConfigured('SECRET_KEY must be set.')
+API = os.environ['API_TOKEN']
+OPT = os.environ['OPT'] if 'OPT' in os.environ else None
+DEBUG = env.bool('DEBUG', default=False)
+PORT_ = os.environ['PORT']
+# OLD = os.environ['OLD']
+try:
+    X = os.environ['X']
+except KeyError:
+    X = ''
+"""
+
+
+def test_django_settings_that_cannot_start_without_a_variable_are_reported(tmp_path):
+    from rover_engine.runtimes.detect import python_web_plan
+
+    _django_repo(tmp_path, _STRICT_SETTINGS, frontend=False)
+    assert python_web_plan(str(tmp_path), "", {}, ["a.example.app"]).missing_env == ["API_TOKEN", "SECRET_KEY"]
+    done = python_web_plan(str(tmp_path), "", {"SECRET_KEY": "s", "API_TOKEN": "t"}, ["a.example.app"])
+    assert done.missing_env == []
 
 
 def test_build_command_that_already_builds_the_frontend_is_left_alone(tmp_path):

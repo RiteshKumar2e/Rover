@@ -787,3 +787,11 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   --text-body-size: var(--font-size-sm);
   --text-supporting-size: var(--font-size-xs);
 }
+
+/* Phones: a squeezed table broke words letter by letter ("Statu s"). Keep each cell on its own line width and
+   let the table's scroll wrapper scroll sideways instead. Wrapping blocks such as .config-value keep wrapping. */
+@media (max-width: 720px) {
+  .astryx-table-scroll-wrapper th,
+  .astryx-table-scroll-wrapper td { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+  .astryx-table-scroll-wrapper td .config-value { white-space: pre-wrap; min-width: 14rem; }
+}
