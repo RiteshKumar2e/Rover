@@ -204,7 +204,7 @@ def admin_user_detail(user_id: str, admin: User = Depends(admin_user), db: Sessi
     svcs = db.scalars(select(Service).where(Service.organization_id.in_(org_ids), Service.deleted_at.is_(None))
                       .order_by(Service.created_at.desc())).all() if org_ids else []
     repos = dict(db.execute(select(RepositoryConnection.service_id, RepositoryConnection.repo_full_name)
-                            .where(RepositoryConnection.service_id.in_([s.id for s in svcs])))) if svcs else {}
+                            .where(RepositoryConnection.service_id.in_([s.id for s in svcs]))).all()) if svcs else {}
     names = {s.id: s.name for s in svcs}
     deps = db.scalars(select(Deployment).where(Deployment.organization_id.in_(org_ids))
                       .order_by(Deployment.created_at.desc()).limit(20)).all() if org_ids else []
