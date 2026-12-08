@@ -46,7 +46,10 @@ export function PlanCards() {
                 </dl>
                 {plan.is_available
                   ? <Link className="btn btn--primary btn--block" to="/register">Start deploying</Link>
-                  : <button type="button" className="btn btn--secondary btn--block" disabled>Not yet available</button>}
+                  : <>
+                      <button type="button" className="btn btn--secondary btn--block" disabled>Coming soon</button>
+                      <p className="plan__desc">In development, pricing not final. Start on Free today.</p>
+                    </>}
               </section>
             )
           })}
