@@ -3,6 +3,12 @@
 entryPoints:
   web:
     address: ":80"
+    # The Cloudflare tunnel ends TLS and sends X-Forwarded-Proto: https. Without trusting it, Traefik
+    # rewrites the header to http and apps that redirect to HTTPS (Django SECURE_SSL_REDIRECT, Rails
+    # force_ssl) loop forever. Only the edge network (pinned in docker-compose.yml) is trusted:
+    # customer containers sit on their own networks and cannot fake the header.
+    forwardedHeaders:
+      trustedIPs: ["172.22.0.0/16"]
   websecure:
     address: ":443"
   metrics:

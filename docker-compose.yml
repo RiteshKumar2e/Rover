@@ -242,7 +242,10 @@ services:
 
 networks:
   rover-internal: {}
-  rover-edge: {}
+  rover-edge:
+    # Fixed so Traefik's forwardedHeaders.trustedIPs (infrastructure/traefik/traefik.yml) matches it.
+    ipam:
+      config: [{ subnet: 172.22.0.0/16 }]
 
 volumes:
   redisdata: {}
