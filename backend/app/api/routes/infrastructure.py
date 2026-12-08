@@ -8,13 +8,14 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.api.deps import admin_user
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.models import User, WorkerJob
+from app.models import Deployment, Service, User, WorkerJob
+from app.services import state_machine as sm
 
 router = APIRouter(prefix="/api", tags=["infrastructure"])
 
@@ -85,8 +86,14 @@ def infrastructure(_user: User = Depends(admin_user), db: Session = Depends(get_
     """Host, database and queue internals: operators (PLATFORM_ADMINS) only."""
     s = get_settings()
     queue, workers = _queue_and_workers()
-    jobs = dict(db.execute(select(WorkerJob.status, func.count()).where(
-        WorkerJob.status.in_(("enqueued", "running"))).group_by(WorkerJob.status)).all())
+    # Work that can still happen: not for a deleted service, and not for a deployment that already ended.
+    jobs = dict(db.execute(
+        select(WorkerJob.status, func.count())
+        .outerjoin(Service, Service.id == WorkerJob.service_id)
+        .outerjoin(Deployment, Deployment.id == WorkerJob.deployment_id)
+        .where(WorkerJob.status.in_(("enqueued", "running")), Service.deleted_at.is_(None),
+               or_(Deployment.id.is_(None), Deployment.status.not_in((*sm.TERMINAL, sm.LIVE))))
+        .group_by(WorkerJob.status)).all())
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "environment": s.environment,

@@ -362,6 +362,47 @@ def test_stale_deployment_is_failed_and_service_released(user, jobs, docker):
         assert db.get(Deployment, fresh).status == "building"
 
 
+def test_orphaned_job_records_are_closed(user, jobs, docker, monkeypatch):
+    from datetime import timedelta
+
+    from app.models import Service, WorkerJob
+    from app.models.base import utcnow
+
+    svc_id, ended = _queued(user, jobs)
+    in_progress = _deploy_again(user, svc_id)
+    old = utcnow() - timedelta(hours=3)
+    with SessionLocal() as db:
+        db.get(Deployment, ended).status = "failed"
+        db.get(Deployment, in_progress).status = "building"
+        db.query(WorkerJob).delete()
+        ended_job = WorkerJob(kind="build_and_deploy", status="running", service_id=svc_id, deployment_id=ended,
+                              enqueued_at=old)
+        slow_job = WorkerJob(kind="build_and_deploy", status="running", service_id=svc_id, deployment_id=in_progress,
+                             enqueued_at=old)
+        recent_job = WorkerJob(kind="build_and_deploy", status="enqueued", service_id=svc_id, deployment_id=ended)
+        db.add_all([ended_job, slow_job, recent_job])
+        db.commit()
+        ids = ended_job.id, slow_job.id, recent_job.id
+
+    monkeypatch.setattr(get_settings(), "platform_admins", user["me"]["user"]["email"])
+    c = user["client"]
+    # The Infrastructure page counts only work that can still happen, right away.
+    assert c.get("/api/infrastructure").json()["jobs"] == {"queued": 0, "running": 1}
+
+    assert pipeline.close_orphaned_jobs() == 1
+    with SessionLocal() as db:
+        assert db.get(WorkerJob, ids[0]).status == "failed" and db.get(WorkerJob, ids[0]).finished_at
+        assert db.get(WorkerJob, ids[1]).status == "running"  # its deployment is still building
+        assert db.get(WorkerJob, ids[2]).status == "enqueued"  # too recent to judge
+        db.get(Service, svc_id).deleted_at = utcnow()
+        db.add(WorkerJob(kind="delete_service", status="enqueued", service_id=svc_id, enqueued_at=old))
+        db.commit()
+    assert c.get("/api/infrastructure").json()["jobs"] == {"queued": 0, "running": 0}  # deleted service: gone
+    assert pipeline.close_orphaned_jobs() == 2
+    with SessionLocal() as db:
+        assert db.query(WorkerJob).filter_by(kind="delete_service").one().status == "cancelled"
+
+
 def test_wrong_root_directory_explains_itself(user, jobs, docker):
     svc_id, dep_id = _queued(user, jobs, root_directory="src")
     real = docker.run

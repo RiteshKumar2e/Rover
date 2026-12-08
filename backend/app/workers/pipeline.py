@@ -1171,7 +1171,40 @@ def fail_stale_deployments() -> int:
         log.warning("deployment %s is stale (no progress since before %s); marking failed", dep_id, cutoff.isoformat())
         _fail(dep_id, svc_id, sm.FAILED, "The build worker stopped while this deployment was in progress "
               "(no progress for too long). Nothing is running from it; redeploy to try again.", None)
+    close_orphaned_jobs()
     return len(rows)
+
+
+def close_orphaned_jobs() -> int:
+    """Close job records left "enqueued"/"running" that can never finish: their deployment already ended
+    (failed, cancelled, superseded or live) or their service was deleted. Without this they stay counted as
+    waiting/running work on the Infrastructure page forever. Only jobs of this region's services, and only
+    after the same grace a deployment gets, so a job that is merely slow is never touched."""
+    s = get_settings()
+    cutoff = utcnow() - timedelta(seconds=s.build_timeout_seconds + s.health_check_timeout_seconds + STALE_GRACE_SECONDS)
+    closed = 0
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(WorkerJob, Deployment.status, Service.deleted_at)
+            .join(Service, Service.id == WorkerJob.service_id)
+            .outerjoin(Deployment, Deployment.id == WorkerJob.deployment_id)
+            .where(WorkerJob.status.in_(("enqueued", "running")), WorkerJob.enqueued_at < cutoff,
+                   Service.region == s.region)).all()
+        for job, dep_status, deleted_at in rows:
+            if dep_status == sm.LIVE:
+                job.status, job.error = "succeeded", None
+            elif dep_status in sm.TERMINAL:
+                job.status, job.error = ("cancelled" if dep_status == sm.CANCELLED else "failed"), f"Deployment {dep_status}"
+            elif deleted_at is not None:
+                job.status, job.error = "cancelled", "Service deleted"
+            else:
+                continue
+            job.finished_at = utcnow()
+            closed += 1
+        db.commit()
+    if closed:
+        log.info("closed %d job record(s) whose deployment ended or whose service was deleted", closed)
+    return closed
 
 
 def reconcile_deleted() -> None:
