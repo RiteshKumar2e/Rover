@@ -30,7 +30,8 @@ export function quotaValue(value: number, unit: string): string {
   const n = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value)
   if (unit === 'count') return n
   if (unit === 'millicores') return `${(value / 1000).toLocaleString('en-US')} vCPU`
-  if (unit === 'MB' && value >= 1024 && value % 1024 === 0) return `${value / 1024} GB`
+  // Whole or tenth gigabytes read as GB (2048 -> 2 GB, 2560 -> 2.5 GB); anything else stays in MB (750 MB).
+  if (unit === 'MB' && value >= 1024 && Number.isInteger((value * 10) / 1024)) return `${(value / 1024).toLocaleString('en-US')} GB`
   return `${n} ${unit}`
 }
 

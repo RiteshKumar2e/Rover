@@ -142,7 +142,7 @@ function ConsoleDemo() {
       <div className="console__meta">
         <span className="state state--live">Live</span>
         <code>shop-api.your-domain.example</code>
-        <span className="muted">Web service · Python · 0.5 CPU · 512 MB</span>
+        <span className="muted">Web service · Python · 1 CPU · 750 MB</span>
       </div>
       <div className="console__tabs" role="tablist" aria-label="Service views" onKeyDown={t.onKeyDown}>
         {CONSOLE_TABS.map((name) => (

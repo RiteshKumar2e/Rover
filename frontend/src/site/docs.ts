@@ -77,7 +77,7 @@ export const DOCS: DocPage[] = [
       { h: 'Requirements' },
       { list: ['Listen on 0.0.0.0 and the port in $PORT (default 10000).', 'Respond to the health check path with a status below 500 within two minutes.', 'Only /tmp is writable; store data elsewhere.'] },
       { h: 'Resources' },
-      { p: 'Memory, CPU and process limits come from your plan (free plan: 512 MB and 1 vCPU). One instance runs per service.' },
+      { p: 'Memory, CPU and process limits come from your plan (free plan: 750 MB and 1 vCPU; Pro: 2.5 GB and 2 vCPU). One instance runs per service.' },
       { h: 'Actions' },
       { list: ['Manual deploy, redeploy and rollback', 'Restart (same version), Stop and Start', 'Delete: removes the container, routes and domains'] },
     ] },

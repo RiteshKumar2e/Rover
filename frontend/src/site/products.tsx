@@ -37,7 +37,7 @@ const ServiceDashboardPreview = () => (
         <Text type="supporting">https://api.your-domain.example</Text></HStack>
       <MetadataList label={{ position: 'start', width: 130 }}>
         <MetadataListItem label="Runtime"><Text>Python · FastAPI</Text></MetadataListItem>
-        <MetadataListItem label="Instance"><Text>512 MB · 1 vCPU</Text></MetadataListItem>
+        <MetadataListItem label="Instance"><Text>750 MB · 1 vCPU</Text></MetadataListItem>
         <MetadataListItem label="Health check"><Text>GET /healthz → 200</Text></MetadataListItem>
         <MetadataListItem label="Last deploy"><Text>a41c9e2 · “Add rate limits”</Text></MetadataListItem>
       </MetadataList>
@@ -153,7 +153,7 @@ export const PRODUCTS: Product[] = [
             'A container that exits or fails its health check is removed.',
             'A newer deploy replaces older ones still waiting in the queue.',
             'You can cancel a deploy at any stage before it goes live.',
-          ]} aside={<LogPreview title="Deploy log" lines={`==> Starting container (memory 512 MB, cpu 1.00)\n==> Waiting for the app to respond on port 10000 at /healthz\nError: Cannot find module 'dotenv'\n==> Deployment failed: Container exited (code 1) during startup\n==> Previous deploy a41c9e2 is still live`} />} />
+          ]} aside={<LogPreview title="Deploy log" lines={`==> Starting container (memory 750 MB, cpu 1.00)\n==> Waiting for the app to respond on port 10000 at /healthz\nError: Cannot find module 'dotenv'\n==> Deployment failed: Container exited (code 1) during startup\n==> Previous deploy a41c9e2 is still live`} />} />
         </Band>
         <CTABand title="See it on your own code" secondary={{ label: 'Deploy docs', href: '/docs/deploys' }} />
       </>
@@ -170,7 +170,7 @@ export const PRODUCTS: Product[] = [
             <LogPreview lines={`12:04:31 INFO  GET /orders 200 18ms\n12:04:32 INFO  GET /orders/81 200 9ms\n12:04:35 WARN  slow query: 812ms\n12:04:36 ERROR payment provider timeout`} />
             <Illustrative title="Resources">
               <VStack gap={3} padding={4}>
-                <Text type="supporting">Memory · 212 MB of 512 MB</Text>
+                <Text type="supporting">Memory · 212 MB of 750 MB</Text>
                 <ProgressBar label="Memory" isLabelHidden value={212} max={512} />
                 <Text type="supporting">CPU · 7.4%</Text>
                 <ProgressBar label="CPU" isLabelHidden value={7.4} max={100} />

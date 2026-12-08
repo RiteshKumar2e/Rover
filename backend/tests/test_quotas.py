@@ -19,7 +19,7 @@ def test_free_plan_seed_matches_proposal():
         plan = db.query(Plan).filter_by(slug="free").one()
         ent = quotas.entitlements(db, plan.id)
     assert ent["instance_hours"] == 2000 and ent["bandwidth_gb"] == 10 and ent["services"] == 25
-    assert ent["custom_domains"] == 3 and ent["ram_mb_per_instance"] == 512
+    assert ent["custom_domains"] == 3 and ent["ram_mb_per_instance"] == 750
     assert ent["cpu_millicores_per_instance"] == 1000 and ent["build_minutes"] == 500
     # 2,000 shared hours over a 30-day month is ~2.78 always-on instances, account-wide.
     assert ent["instance_hours"] / (30 * 24) == pytest.approx(2.78, abs=0.01)
@@ -87,5 +87,5 @@ def test_public_plans_endpoint_is_data_driven(client):
     assert free["is_available"] is True
     pro = next(p for p in plans if p["slug"] == "pro")
     assert pro["is_available"] is False  # proposed, not sold
-    cpu = {e["key"]: e["value"] for e in pro["entitlements"]}["cpu_millicores_per_instance"]
-    assert cpu == 2000
+    pro_ent = {e["key"]: e["value"] for e in pro["entitlements"]}
+    assert pro_ent["cpu_millicores_per_instance"] == 2000 and pro_ent["ram_mb_per_instance"] == 2560
