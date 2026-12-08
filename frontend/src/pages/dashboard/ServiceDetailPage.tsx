@@ -270,18 +270,31 @@ function BuildConfigCard({ svc }: { svc: Service }) {
             <DetectionSummary detection={det} />
             {apply.error ? <Banner status="error" title={apply.error instanceof ApiError ? apply.error.message : 'Could not apply'} /> : null}
             <Table<SuggestionRow> idKey="id" data={rows} density="compact" columns={[
-              { key: 'label', header: 'Setting', renderCell: (r) => <Text weight="semibold">{r.label}</Text> },
-              { key: 'current', header: 'Current', renderCell: (r) => (
-                <VStack gap={0.5}>
-                  {r.current ? <Code>{r.field === 'runtime' ? runtimeLabel(r.current) : r.current}</Code> : <Text color="secondary">empty</Text>}
-                  <Text type="supporting">{r.overridden ? 'Your override' : r.current === r.suggested ? 'Suggested' : 'Not overridden'}</Text>
+              { key: 'label', header: 'Setting', width: { type: 'pixel', value: 150 },
+                renderCell: (r) => <Text weight="semibold">{r.label}</Text> },
+              { key: 'current', header: 'Value', renderCell: (r) => {
+                const show = (v: string) => (r.field === 'runtime' ? runtimeLabel(v) : v)
+                return (
+                  <VStack gap={1}>
+                    {r.current ? <Code className="config-value">{show(r.current)}</Code> : <Text color="secondary">Not set</Text>}
+                    {r.current !== r.suggested ? (
+                      <Text type="supporting">
+                        Suggested: {r.suggested ? <Code className="config-value">{show(r.suggested)}</Code> : 'leave empty'}
+                      </Text>
+                    ) : null}
+                  </VStack>
+                )
+              } },
+              { key: 'status', header: 'Status', width: { type: 'pixel', value: 190 }, renderCell: (r) => (
+                <VStack gap={1}>
+                  {r.current === r.suggested
+                    ? <StatusLabel variant="success" label={r.overridden ? 'Your value · matches' : 'Matches suggestion'} />
+                    : <StatusLabel variant={r.overridden ? 'neutral' : 'warning'} label={r.overridden ? 'Your override' : 'Differs'} />}
+                  {r.current !== r.suggested ? (
+                    <Button label="Use suggestion" size="sm" isLoading={apply.isPending && apply.variables?.includes(r.field)}
+                      onClick={() => apply.mutate([r.field])} />
+                  ) : null}
                 </VStack>) },
-              { key: 'suggested', header: 'Suggested', renderCell: (r) => (
-                r.suggested ? <Code>{r.field === 'runtime' ? runtimeLabel(r.suggested) : r.suggested}</Code> : <Text color="secondary">empty</Text>) },
-              { key: 'action', header: '', renderCell: (r) => (
-                r.current === r.suggested ? null
-                  : <Button label="Use suggestion" size="sm" isLoading={apply.isPending && apply.variables?.includes(r.field)}
-                    onClick={() => apply.mutate([r.field])} />) },
             ]} />
             {differing.length > 1 ? (
               <HStack hAlign="end">

@@ -8,10 +8,21 @@ import { VStack } from '@astryxdesign/core/VStack'
 import type { Detection } from '../types/api'
 import { runtimeLabel, type Inspection } from './buildConfigModel'
 
+// Detector ids -> the names people know them by.
+const FRAMEWORK_LABEL: Record<string, string> = {
+  next: 'Next.js', nuxt: 'Nuxt', vite: 'Vite', react: 'React', vue: 'Vue', angular: 'Angular', astro: 'Astro',
+  svelte: 'Svelte', sveltekit: 'SvelteKit', remix: 'Remix', express: 'Express', nestjs: 'NestJS', nest: 'NestJS',
+  fastify: 'Fastify', koa: 'Koa', hono: 'Hono', django: 'Django', flask: 'Flask', fastapi: 'FastAPI',
+  streamlit: 'Streamlit', gin: 'Gin', fiber: 'Fiber', actix: 'Actix', axum: 'Axum', spring: 'Spring Boot',
+}
+
+const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 export function DetectionSummary({ detection, error }: { detection: Detection | null | undefined; error?: string | null }) {
   if (error) return <Banner status="warning" title={error} description="Pick another folder or runtime, or enter the commands yourself." />
   if (!detection) return null
-  const what = `${runtimeLabel(detection.runtime)}${detection.framework ? ` · ${detection.framework}` : ''}${detection.package_manager ? ` · ${detection.package_manager}` : ''}`
+  const framework = detection.framework ? FRAMEWORK_LABEL[detection.framework.toLowerCase()] ?? titleCase(detection.framework) : null
+  const what = [runtimeLabel(detection.runtime), framework, detection.package_manager].filter(Boolean).join(' · ')
   if (!detection.supported) {
     // The detector's own note says why and what to do; the Dockerfile advice is only the fallback.
     return <Banner status="error"
@@ -23,7 +34,7 @@ export function DetectionSummary({ detection, error }: { detection: Detection | 
       title={`Detected ${what}`}
       description={(
         <VStack gap={1}>
-          <Text>Confidence {detection.confidence}. Based on {detection.evidence.join(', ') || 'repository files'}.</Text>
+          <Text>{titleCase(detection.confidence)} confidence, based on {detection.evidence.join(', ') || 'repository files'}.</Text>
           {detection.notes.length ? (
             <List density="compact">{detection.notes.map((n) => <ListItem key={n} label={n} />)}</List>
           ) : null}

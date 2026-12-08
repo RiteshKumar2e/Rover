@@ -66,8 +66,8 @@ describe('build configuration helpers', () => {
 describe('suggestion UI', () => {
   it('shows evidence and confidence, and is honest about unsupported runtimes', () => {
     const { rerender } = render(<DetectionSummary detection={det({ notes: ['Uses workspace packages'] })} />)
-    expect(screen.getByText(/Detected Node.js · express · pnpm/)).toBeInTheDocument()
-    expect(screen.getByText(/Confidence high\. Based on package.json, pnpm-lock.yaml/)).toBeInTheDocument()
+    expect(screen.getByText(/Detected Node.js · Express · pnpm/)).toBeInTheDocument()
+    expect(screen.getByText(/High confidence, based on package.json, pnpm-lock.yaml/)).toBeInTheDocument()
     expect(screen.getByText('Uses workspace packages')).toBeInTheDocument()
     rerender(<DetectionSummary detection={det({ runtime: 'ruby', framework: null, package_manager: null, supported: false })} />)
     expect(screen.getByText(/cannot build it natively yet/)).toBeInTheDocument()

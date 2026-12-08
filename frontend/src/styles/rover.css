@@ -778,6 +778,9 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .user-menu-email, .user-menu-email * { opacity: 1 !important; cursor: default; }
 .user-menu-email { color: var(--color-text-primary) !important; }
 .user-menu-email * { color: inherit !important; }
+/* Build settings: commands wrap only at spaces, never in the middle of a word. */
+.config-value { white-space: pre-wrap; word-break: normal; overflow-wrap: break-word; }
+
 /* Account and theme menus: one step smaller text, so the whole menu fits without scrolling. */
 .user-menu {
   --text-label-size: var(--font-size-sm);
