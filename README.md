@@ -492,12 +492,18 @@ docker compose --env-file backend/.env -f docker-compose.yml -f compose.edge.yml
 
 1. Sign in and go to **Services → New service**.
 2. Every service is a web service: a server listening on `$PORT` (front-end builds included, see above).
-3. Select a GitHub repository and branch, or paste a public Git URL.
+3. Select a GitHub repository and branch (the most recently updated repositories are listed first), or paste a
+   public Git URL.
 4. Rover inspects the repository and proposes the root folder, runtime, package manager, and build and
    start commands, **with the evidence for each suggestion**. Override anything; your changes are kept.
 5. Add environment variables, or paste a `.env` file using **Import .env** or **Bulk edit**.
-   Secret values are encrypted and never displayed again.
+   Every value is stored as a secret: encrypted at rest and never displayed again after saving (the eye button
+   shows what you typed before you save). Enter a new value to replace one.
 6. Review and click **Create and deploy**. The page streams the build live.
+
+**Instance size.** The Free plan gives each service **512 MB of memory and 1 vCPU**. A platform admin can change
+the plan's limits (`PUT /api/admin/plans/free/entitlements`); they apply on each service's next deploy. A CPU limit
+above the worker's CPU count is lowered to that count (with a warning in the deploy log) instead of failing the deploy.
 
 Once live, the service page shows its public URL: `https://<service>.riteshkr.xyz` with the domain overlay
 (`compose.edge.yml`). Without a domain and with `SERVICE_TUNNELS=true`, it is a temporary
@@ -529,6 +535,11 @@ CSRF_TRUSTED_ORIGINS = [os.getenv("ROVER_EXTERNAL_URL", "http://localhost")]
 | **Metrics** | CPU, memory, network, restarts and health, sampled from the container every 30 seconds |
 
 **Actions:** *Restart*, *Stop*, *Start* (when stopped), and *Deploy* (builds the latest commit).
+
+**While a deploy runs**, a banner at the top of every tab shows the current step (queued, preparing, building,
+starting the new version) with a progress bar and a **View logs** button, and the log viewer's footer shows a
+spinner with the same step. The log viewer's *Streaming logs* label only means new log lines are arriving; the
+service is live once the deploy reaches *Live*. The previous version keeps serving until then.
 
 ### From the command line
 
