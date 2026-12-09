@@ -49,6 +49,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
   const isPanel = variant === 'panel'
   const narrow = useIsNarrow() || isPanel
   const wide = !useIsNarrow(1280)
+  const tiny = useIsNarrow(420)
   const status = useQuery({ queryKey: ['assistant-status'], queryFn: () => get<AssistantStatus>('/api/assistant/status') })
   const conversations = useQuery({
     queryKey: ['assistant-conversations'], queryFn: () => get<Conversation[]>('/api/assistant/conversations'),
@@ -214,7 +215,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
       </HStack>
       <HStack gap={2} vAlign="center">
         <StackItem size="fill">{historyMenu}</StackItem>
-        <WorkspaceIndicator />
+        <WorkspaceIndicator isCompact={tiny} />
       </HStack>
     </VStack>
   )
@@ -278,7 +279,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
       emptyState={hasMessages ? undefined : empty}
       composer={
         <ChatComposer value={input} onChange={setInput} onSubmit={(v) => void send(v)}
-          placeholder={configured ? 'Ask about a deployment, an error or a framework…' : 'The assistant is not set up yet'}
+          placeholder={configured ? 'Ask about a deploy or an error…' : 'The assistant is not set up yet'}
           isDisabled={!configured} isStopShown={streaming} onStop={() => abort.current?.abort()}
           status={error ? { type: 'error', message: error }
             : input.length > maxChars ? { type: 'error', message: `Keep it under ${maxChars} characters (${input.length} now).` }
@@ -372,11 +373,11 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
   )
 }
 
-function WorkspaceIndicator() {
+function WorkspaceIndicator({ isCompact = false }: { isCompact?: boolean }) {
   return (
     <HStack gap={1} vAlign="center">
       <StatusDot variant="success" label="Connected to your Rover workspace" tooltip="Connected to your Rover workspace" />
-      <Text type="supporting" color="secondary" maxLines={1}>Workspace connected</Text>
+      {isCompact ? null : <Text type="supporting" color="secondary" maxLines={1}>Workspace connected</Text>}
     </HStack>
   )
 }
