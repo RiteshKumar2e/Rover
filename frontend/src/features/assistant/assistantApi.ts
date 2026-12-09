@@ -23,14 +23,12 @@ export type StreamEvent =
   | { type: 'error'; code: string; message: string }
 
 export const SUGGESTED_PROMPTS = [
-  'Why did my latest deployment fail?',
-  'Help me deploy a Next.js application.',
+  'Diagnose my latest deployment.',
+  'Help me deploy Next.js.',
   'Explain my build logs.',
-  'How do I connect GitHub?',
-  'How do I configure environment variables?',
-  'How do custom domains work?',
-  'Explain FastAPI deployment.',
-  'How can I fix a Docker build error?',
+  'Fix my Docker build.',
+  'Configure a custom domain.',
+  'Help with FastAPI deployment.',
 ]
 
 export const TOOL_LABELS: Record<string, string> = {

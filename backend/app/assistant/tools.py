@@ -105,7 +105,9 @@ def get_my_services(db: Session, user: User, **_) -> dict:
                          .order_by(Deployment.created_at.desc()).limit(1))
         out.append({"id": s.id, "name": s.name, "slug": s.slug, "project": s.project.name, "status": s.status,
                     "url": service_url(s), "runtime": s.configuration.runtime if s.configuration else None,
-                    "latest_deploy": last.status if last else None})
+                    "latest_deploy": last.status if last else None,
+                    "latest_deploy_id": last.id if last else None,
+                    "latest_deploy_at": last.created_at.isoformat() if last else None})
     return {"services": out}
 
 
