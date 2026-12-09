@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router'
+import { useNavigate } from 'react-router-dom'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat'

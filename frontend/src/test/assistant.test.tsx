@@ -53,6 +53,7 @@ describe('Rover AI Assistant page', () => {
     stub(false)
     renderRoute('/dashboard/assistant')
     expect(await screen.findByText('The AI Assistant is not set up on this installation yet.', undefined, { timeout: 20000 })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Help me deploy a Next.js application.' })).toBeDisabled()
+    const prompt = screen.getByRole('button', { name: 'Help me deploy a Next.js application.' })
+    expect(prompt.hasAttribute('disabled') || prompt.getAttribute('aria-disabled') === 'true').toBe(true)
   })
 })

@@ -208,7 +208,7 @@ export function AssistantPage() {
           isDisabled={!configured} isStopShown={streaming} onStop={() => abort.current?.abort()}
           status={error ? { type: 'error', message: error } : undefined} />
       }>
-      <ChatMessageList isStreaming={streaming}>
+      {messages.length || streaming ? <ChatMessageList isStreaming={streaming}>
         {messages.map((m) => (
           <AssistantMessageView key={m.id} role={m.role} content={m.content} tools={m.tools} stopped={m.stopped}
             onRegenerate={m.id === lastAssistant?.id && !streaming && configured ? () => void regenerate() : undefined} />
@@ -216,7 +216,7 @@ export function AssistantPage() {
         {draft ? (
           <AssistantMessageView role="assistant" content={draft.text} tools={draft.tools} isStreaming status={draft.status} />
         ) : null}
-      </ChatMessageList>
+      </ChatMessageList> : null}
     </ChatLayout>
   )
 
