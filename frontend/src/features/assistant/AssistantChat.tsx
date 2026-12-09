@@ -284,8 +284,8 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
             : input.length > maxChars ? { type: 'error', message: `Keep it under ${maxChars} characters (${input.length} now).` }
               : undefined}
           footerActions={
-            <Text type="supporting" color="secondary">
-              {input.length > maxChars * 0.8 ? `${input.length} / ${maxChars} · ` : ''}Read-only · Enter to send, Shift+Enter for a new line
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {input.length > maxChars * 0.8 ? `${input.length} / ${maxChars} · ` : 'Read-only · '}Shift+Enter for a new line
             </Text>
           } />
       }>
