@@ -1,8 +1,24 @@
 # Rover AI Assistant
 
-The dashboard page **AI Assistant** (`/dashboard/assistant`) answers deployment and framework questions using
-Groq. It grounds Rover-specific answers in Rover's own documentation and in the signed-in user's real services,
-deployments and logs, read through approved read-only tools. It never changes anything.
+**Rover AI** answers deployment and framework questions using Groq. It grounds Rover-specific answers in Rover's
+own documentation and in the signed-in user's real services, deployments and logs, read through approved
+read-only tools. It never changes anything.
+
+## Where it appears
+
+- **Ask AI drawer.** An "Ask AI" button sits in the bottom-right corner of every dashboard page. It opens a
+  right-side drawer (30rem wide). On desktop the drawer is non-modal, so the dashboard stays usable. On phones
+  (under 640px) it is a full-screen modal sheet. The drawer has a header with a conversation history menu
+  (title and last activity; new, rename, delete), "open full workspace" and close (Esc). Below it are the
+  conversation, which is the only scrolling region, and a composer pinned to the bottom.
+- **Full workspace** (`/dashboard/assistant`). History sidebar, the chat, and on screens 1280px and wider a
+  context column listing what Rover AI read in the conversation. On phones this page shows the same
+  full-screen sheet as the drawer.
+- The open conversation is kept in `sessionStorage`, so it carries over between the drawer and the full
+  workspace.
+- Answers are rendered with Astryx `Markdown` (no raw HTML; unsafe link schemes are dropped). Code blocks are
+  highlighted and have a copy button. The error-answer sections (Error summary, Root cause, Fix, Commands,
+  Verify) get icons, and `> **Warning:**` and `> **Note:**` quotes render as callouts.
 
 ## Setup
 
@@ -135,7 +151,7 @@ stored.
   - knowledge retrieval
   - prompt injection in logs
 - **Frontend.** `frontend/src/test/assistant.test.tsx` covers a suggested prompt with a streamed, tool-grounded
-  answer, and the unconfigured state.
+  answer, the unconfigured state, and opening and closing the Ask AI drawer.
 - **Real Groq.** With `GROQ_API_KEY` set, open the page and ask a question, or call
   `POST /api/assistant/conversations/{id}/messages`. This has not run against Groq yet, because no key was
   configured when the feature was built.
