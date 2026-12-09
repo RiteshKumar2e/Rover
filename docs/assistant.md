@@ -11,7 +11,7 @@ Add these to `backend/.env`. They are read only by the API; nothing reaches the 
 | Variable | Default | Purpose |
 |---|---|---|
 | `GROQ_API_KEY` | empty (assistant off) | Groq key from <https://console.groq.com/keys> |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Any current Groq chat model that supports tool calling. Change it without a code change |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Any current Groq chat model that supports tool calling. Change it without a code change |
 | `GROQ_MAX_TOKENS` | `1500` | Maximum tokens per answer |
 | `GROQ_TEMPERATURE` | `0.2` | Low values keep answers precise |
 | `GROQ_TIMEOUT_SECONDS` | `45` | Timeout per provider request |

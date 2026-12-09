@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     alert_inbox: str = Field(default="", alias="ALERT_INBOX")
     # Rover AI Assistant (Groq). The key stays on the server; empty turns the assistant off (the page says so).
     groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
-    groq_model: str = Field(default="llama-3.3-70b-versatile", alias="GROQ_MODEL")
+    groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
     groq_max_tokens: int = Field(default=1500, ge=64, le=8192, alias="GROQ_MAX_TOKENS")
     groq_temperature: float = Field(default=0.2, ge=0.0, le=2.0, alias="GROQ_TEMPERATURE")
     groq_timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0, alias="GROQ_TIMEOUT_SECONDS")
