@@ -3,7 +3,7 @@ import { poll } from '../services/polling'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, Inbox, LayoutDashboard, MapPin, ScrollText, Monitor, Moon, Plug, Plus, Rocket, Server, Settings,
+  Activity, Bell, BookOpen, FolderKanban, Gauge, Globe, Inbox, LayoutDashboard, MapPin, ScrollText, Monitor, Moon, Plug, Plus, Rocket, Server, Settings, Sparkles,
   Sun, UserRound, Users,
 } from 'lucide-react'
 import { AppShell } from '@astryxdesign/core/AppShell'
@@ -49,6 +49,7 @@ const NAV: { title: string; items: NavItem[]; adminOnly?: boolean }[] = [
     { label: 'Deployments', href: '/dashboard/deployments', icon: Rocket },
     { label: 'Domains', href: '/dashboard/domains', icon: Globe },
     { label: 'Usage', href: '/dashboard/usage', icon: Gauge },
+    { label: 'AI Assistant', href: '/dashboard/assistant', icon: Sparkles },
   ] },
   { title: 'Account', items: [
     { label: 'Integrations', href: '/dashboard/integrations', icon: Plug },

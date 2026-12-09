@@ -311,6 +311,10 @@ def _record_detection(service_id: str, snapshot: dict, detected, sha: str, chang
         db.commit()
 
 
+class NewerDeploymentLive(Exception):
+    """A deploy created after this one is already serving: this older one must not take traffic back."""
+
+
 def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
     s = get_settings()
     with SessionLocal() as db:
@@ -678,6 +682,11 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
 
         with SessionLocal() as db:
             svc = db.get(Service, svc_id)
+            # Deploys of one service can run side by side (a push lands while the previous commit builds).
+            # Whichever finishes last must not win: only a deploy newer than the live one may take traffic.
+            serving = db.get(Deployment, svc.current_deployment_id) if svc.current_deployment_id else None
+            if serving is not None and serving.id != deployment_id and                     serving.created_at > db.get(Deployment, deployment_id).created_at:
+                raise NewerDeploymentLive(serving.id)
             write_route(slug, _hostnames(db, svc), f"http://{new_container}:{port}")
             previous = db.get(Deployment, svc.current_deployment_id) if svc.current_deployment_id else None
             if previous and previous.status == sm.LIVE:
@@ -709,6 +718,20 @@ def build_and_deploy(deployment_id: str, job_id: str | None = None) -> str:
         eng.remove_container(new_container)
         _fail(deployment_id, svc_id, sm.CANCELLED, "Cancelled by user", job_id)
         return "cancelled"
+    except NewerDeploymentLive as exc:
+        eng.remove_container(new_container)
+        message = f"Not switched: newer deployment {str(exc)[:8]} went live while this one was building"
+        deploy_log.step(message, "warn")
+
+        def superseded() -> None:
+            with SessionLocal() as db:
+                dep = db.get(Deployment, deployment_id)
+                if dep and dep.status in sm.IN_PROGRESS:
+                    sm.transition(db, dep, sm.SUPERSEDED, message)
+                    db.commit()
+        with_db_retry(superseded)
+        _set_job(job_id, status="succeeded", finished_at=utcnow())
+        return "superseded"
     except (CommandTimeout, BuildSpecError, Exception) as exc:  # noqa: BLE001 - report every failure
         log.exception("deployment %s failed", deployment_id)
         eng.remove_container(new_container)
@@ -1391,13 +1414,59 @@ def prune_build_cache() -> None:
             _BUILD_SLOTS.release()
 
 
+CREDENTIAL_GRACE = timedelta(days=7)
+
+
+def prune_expired_credentials() -> dict[str, int]:
+    """Sessions and email tokens that expired, were revoked or were used more than a week ago can never be
+    accepted again; without this they pile up forever (one row per sign-in). Always on."""
+    from sqlalchemy import delete, or_
+
+    from app.models import EmailToken, UserSession
+
+    cutoff = utcnow() - CREDENTIAL_GRACE
+    removed = {"user_sessions": 0, "email_tokens": 0}
+    try:
+        with SessionLocal() as db:
+            removed["user_sessions"] = db.execute(delete(UserSession).where(or_(
+                UserSession.expires_at < cutoff, UserSession.revoked_at < cutoff))).rowcount or 0
+            removed["email_tokens"] = db.execute(delete(EmailToken).where(or_(
+                EmailToken.expires_at < cutoff, EmailToken.used_at < cutoff))).rowcount or 0
+            db.commit()
+    except Exception:  # noqa: BLE001 - housekeeping must not stop the rest; logged with the cause
+        log.exception("expired session cleanup failed")
+    return removed
+
+
+def prune_assistant_conversations() -> int:
+    """Assistant conversations with no message for ASSISTANT_RETENTION_DAYS (0 = keep forever) are deleted."""
+    from sqlalchemy import delete
+
+    from app.models import AssistantConversation, AssistantMessage
+
+    days = get_settings().assistant_retention_days
+    if not days:
+        return 0
+    try:
+        with SessionLocal() as db:
+            old = select(AssistantConversation.id).where(AssistantConversation.updated_at < utcnow() - timedelta(days=days))
+            db.execute(delete(AssistantMessage).where(AssistantMessage.conversation_id.in_(old)))
+            removed = db.execute(delete(AssistantConversation).where(
+                AssistantConversation.updated_at < utcnow() - timedelta(days=days))).rowcount or 0
+            db.commit()
+            return removed
+    except Exception:  # noqa: BLE001 - logged with the cause; the rest of housekeeping continues
+        log.exception("assistant retention cleanup failed")
+        return 0
+
+
 def prune_old_rows() -> dict[str, int]:
     """Delete log lines and metric samples older than LOG_RETENTION_DAYS / METRICS_RETENTION_DAYS (0 = keep).
     Per service, so each DELETE uses the (service_id, ...) indexes instead of scanning the whole table."""
     from sqlalchemy import delete
 
     s = get_settings()
-    removed = {"log_lines": 0, "service_metrics": 0}
+    removed = {"log_lines": 0, "service_metrics": 0, **prune_expired_credentials()}
     if not (s.log_retention_days or s.metrics_retention_days):
         return removed
     with SessionLocal() as db:

@@ -18,7 +18,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     QUEUED: frozenset({PREPARING, CANCELLED, FAILED, SUPERSEDED}),
     PREPARING: frozenset({BUILDING, DEPLOYING, CANCELLED, FAILED}),  # rollback skips the build
     BUILDING: frozenset({DEPLOYING, CANCELLED, FAILED}),
-    DEPLOYING: frozenset({LIVE, CANCELLED, FAILED}),
+    DEPLOYING: frozenset({LIVE, CANCELLED, FAILED, SUPERSEDED}),  # a newer deploy went live first
     LIVE: frozenset({SUPERSEDED}),
     FAILED: frozenset(),
     CANCELLED: frozenset(),

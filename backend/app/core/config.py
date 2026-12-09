@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     # Operator alerts: every failed deploy, deploy warning and failed service start/restart of any user
     # is emailed here (comma-separated for several inboxes). Empty turns the alerts off.
     alert_inbox: str = Field(default="", alias="ALERT_INBOX")
+    # Rover AI Assistant (Groq). The key stays on the server; empty turns the assistant off (the page says so).
+    groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
+    groq_model: str = Field(default="llama-3.3-70b-versatile", alias="GROQ_MODEL")
+    groq_max_tokens: int = Field(default=1500, ge=64, le=8192, alias="GROQ_MAX_TOKENS")
+    groq_temperature: float = Field(default=0.2, ge=0.0, le=2.0, alias="GROQ_TEMPERATURE")
+    groq_timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0, alias="GROQ_TIMEOUT_SECONDS")
+    groq_api_url: str = Field(default="https://api.groq.com/openai/v1", alias="GROQ_API_URL")
+    # Messages per user per 10 minutes, and days a conversation is kept after its last message (0 = forever).
+    assistant_rate_limit: int = Field(default=20, ge=1, le=1000, alias="ASSISTANT_RATE_LIMIT")
+    assistant_retention_days: int = Field(default=90, ge=0, le=3650, alias="ASSISTANT_RETENTION_DAYS")
 
     # GitHub App (least privilege: contents:read, metadata:read, commit statuses:write).
     github_app_id: str = Field(default="", alias="GITHUB_APP_ID")

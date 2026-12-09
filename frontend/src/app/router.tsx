@@ -76,6 +76,7 @@ const pages: RouteObject[] = [
       { path: 'integrations', lazy: async () => ({ Component: (await org()).IntegrationsPage }) },
       { path: 'infrastructure', lazy: async () => ({ Component: (await import('../pages/dashboard/InfrastructurePage')).InfrastructurePage }) },
       { path: 'notifications', lazy: async () => ({ Component: (await org()).NotificationsPage }) },
+      { path: 'assistant', lazy: async () => ({ Component: (await import('../pages/dashboard/AssistantPage')).AssistantPage }) },
       { path: 'admin/users', lazy: async () => ({ Component: (await import('../pages/dashboard/AdminUsersPage')).AdminUsersPage }) },
       { path: 'admin/users/:userId', lazy: async () => ({ Component: (await import('../pages/dashboard/AdminUserDetailPage')).AdminUserDetailPage }) },
       { path: 'admin/messages', lazy: async () => ({ Component: (await import('../pages/dashboard/AdminMessagesPage')).AdminMessagesPage }) },

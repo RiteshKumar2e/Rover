@@ -517,10 +517,10 @@ def test_retention_is_off_by_default_and_prunes_only_old_rows(user, jobs, docker
         db.add(ServiceMetric(service_id=svc_id, ts=old))
         db.add(ServiceMetric(service_id=svc_id, ts=utcnow()))
         db.commit()
-    assert pipeline.prune_old_rows() == {"log_lines": 0, "service_metrics": 0}
+    assert pipeline.prune_old_rows() == {"log_lines": 0, "service_metrics": 0, "user_sessions": 0, "email_tokens": 0}
     monkeypatch.setattr(get_settings(), "log_retention_days", 14)
     monkeypatch.setattr(get_settings(), "metrics_retention_days", 7)
-    assert pipeline.prune_old_rows() == {"log_lines": 1, "service_metrics": 1}
+    assert pipeline.prune_old_rows() == {"log_lines": 1, "service_metrics": 1, "user_sessions": 0, "email_tokens": 0}
     with SessionLocal() as db:
         assert db.query(LogLine).filter_by(service_id=svc_id, message="old").count() == 0
         assert db.query(LogLine).filter_by(service_id=svc_id).count() > 0  # recent build/deploy logs kept
@@ -817,3 +817,52 @@ def test_alert_email_failure_never_changes_the_deploy(user, jobs, docker, alerts
     docker.crash_on_run = True
     _, dep_id = _queued(user, jobs)
     assert pipeline.build_and_deploy(dep_id) == "failed"
+
+
+def test_older_build_finishing_last_never_replaces_a_newer_live_deploy(user, jobs, docker):
+    """A (older) is building when B (newer) is pushed; B goes live first. A must not take traffic back."""
+    svc_id, first = _queued(user, jobs)
+    real_run, state = docker.run, {"b": None}
+
+    def run(args, **kw):
+        if args[:2] == ["docker", "run"] and state["b"] is None:
+            state["b"] = _deploy_again(user, svc_id)  # pushed while A is in progress: A is not queued, keeps going
+            docker.built.clear()  # B is a new commit: it builds its own image
+            docker.run = real_run
+            assert pipeline.build_and_deploy(state["b"]) == "live"
+            docker.run = run
+        return real_run(args, **kw)
+    docker.run = run
+    assert pipeline.build_and_deploy(first) == "superseded"
+    docker.run = real_run
+    with SessionLocal() as db:
+        svc, a, b = db.get(Service, svc_id), db.get(Deployment, first), db.get(Deployment, state["b"])
+        assert svc.current_deployment_id == b.id and b.status == "live" and svc.status == "live"
+        assert a.status == "superseded"
+    route = Path(get_settings().traefik_routes_dir, "api-server.yml").read_text()
+    assert state["b"][:8] in route and first[:8] not in route
+    assert f"rover-svc-api-server-{first[:8]}" in docker.removed
+
+
+def test_housekeeping_removes_dead_sessions_and_tokens_only(user):
+    from app.models import EmailToken, UserSession
+    from app.models.base import utcnow as now
+
+    with SessionLocal() as db:
+        uid = db.query(UserSession).first().user_id
+        old = now() - timedelta(days=8)
+        db.add_all([UserSession(user_id=uid, token_hash="a" * 64, expires_at=old),
+                    UserSession(user_id=uid, token_hash="b" * 64, expires_at=now() + timedelta(days=5), revoked_at=old),
+                    UserSession(user_id=uid, token_hash="c" * 64, expires_at=now() - timedelta(days=1)),  # grace
+                    EmailToken(user_id=uid, purpose="reset_password", token_hash="d" * 64, expires_at=old),
+                    EmailToken(user_id=uid, purpose="verify_email", token_hash="e" * 64,
+                               expires_at=now() + timedelta(hours=1))])
+        db.commit()
+    removed = pipeline.prune_old_rows()
+    assert removed["user_sessions"] == 2 and removed["email_tokens"] == 1
+    with SessionLocal() as db:
+        left = {s.token_hash for s in db.query(UserSession)}
+        assert "c" * 64 in left and not {"a" * 64, "b" * 64} & left
+        assert user["client"].get("/api/auth/session").json()["authenticated"]  # the live session still works
+        tokens = {t.token_hash for t in db.query(EmailToken)}
+        assert "e" * 64 in tokens and "d" * 64 not in tokens

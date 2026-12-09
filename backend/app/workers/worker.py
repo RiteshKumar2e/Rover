@@ -85,6 +85,7 @@ async def housekeeping(ctx) -> None:
     """BuildKit cache unused for a week is removed (it grew to 12 GB on the dev laptop); optional DB retention."""
     await asyncio.to_thread(pipeline.prune_build_cache)
     await asyncio.to_thread(pipeline.prune_old_rows)  # no-op unless LOG/METRICS_RETENTION_DAYS are set
+    await asyncio.to_thread(pipeline.prune_assistant_conversations)  # ASSISTANT_RETENTION_DAYS, default 90
 
 
 class WorkerSettings:
