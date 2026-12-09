@@ -795,3 +795,15 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   .astryx-table-scroll-wrapper td { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
   .astryx-table-scroll-wrapper td .config-value { white-space: pre-wrap; min-width: 14rem; }
 }
+
+/* Floating "Ask AI" launcher of the Rover AI Assistant (features/assistant/AssistantLauncher.tsx). */
+.rover-assistant-launcher {
+  position: fixed;
+  inset-block-end: var(--spacing-6);
+  inset-inline-end: var(--spacing-6);
+  z-index: 40;
+  box-shadow: var(--shadow-high);
+}
+@media (max-width: 720px) {
+  .rover-assistant-launcher { inset-block-end: var(--spacing-4); inset-inline-end: var(--spacing-4); }
+}

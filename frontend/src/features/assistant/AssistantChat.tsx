@@ -146,6 +146,7 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   const configured = status.data?.configured ?? true
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const list = conversations.data ?? []
+  const activeConversation = list.find((c) => c.id === activeId) ?? null
 
   const sidebar = narrow ? (
     <HStack gap={2} vAlign="end">
@@ -154,6 +155,14 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
           options={list.map((c) => ({ value: c.id, label: c.title }))}
           onChange={(v) => { if (v) void open(v) }} />
       </StackItem>
+      {activeConversation ? (
+        <>
+          <IconButton label="Rename conversation" variant="ghost" icon={<Icon icon={Pencil} />}
+            onClick={() => setRenaming(activeConversation)} />
+          <IconButton label="Delete conversation" variant="ghost" icon={<Icon icon={Trash2} />}
+            onClick={() => setDeleting(activeConversation)} />
+        </>
+      ) : null}
       <IconButton label="New conversation" icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} />
     </HStack>
   ) : (
@@ -226,10 +235,10 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
           description="The operator needs to set GROQ_API_KEY on the Rover server." />
       ) : null}
       {narrow ? (
-        <VStack gap={3} height="100%">
+        <>
           {sidebar}
           <StackItem size="fill">{chat}</StackItem>
-        </VStack>
+        </>
       ) : (
         <StackItem size="fill">
           <HStack gap={4} height="100%">
