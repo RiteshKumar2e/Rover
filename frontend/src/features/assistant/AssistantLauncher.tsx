@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { Sparkles } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
 import { Drawer } from '@astryxdesign/core/Drawer'
@@ -9,10 +9,9 @@ import { useIsNarrow } from '../../lib/useIsNarrow'
 
 /** "Ask AI" in the bottom-right corner of every dashboard page; opens Rover AI in a right-side drawer.
  *  On desktop the drawer is non-modal so the dashboard stays usable; on phones it is a full-screen modal sheet.
- *  Escape closes it, and the open conversation carries over to the full workspace page. */
+ *  Escape closes it, and the open conversation carries over to the /dashboard/assistant page. */
 export function AssistantLauncher() {
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const phone = useIsNarrow(640)
   const [isOpen, setOpen] = useState(false)
   if (pathname.startsWith('/dashboard/assistant')) return null // the full workspace is already open
@@ -25,8 +24,7 @@ export function AssistantLauncher() {
       <Drawer isOpen={isOpen} onOpenChange={setOpen} label="Rover AI" side="end" width="min(30rem, 100vw)"
         padding={0} hasScrim={phone} experimental={{ isFullWidthOnMobile: true }} className="rover-assistant-drawer">
         {isOpen ? (
-          <AssistantChat variant="panel" onClose={() => setOpen(false)}
-            onExpand={() => { setOpen(false); navigate('/dashboard/assistant') }} />
+          <AssistantChat variant="panel" onClose={() => setOpen(false)} />
         ) : null}
       </Drawer>
     </>

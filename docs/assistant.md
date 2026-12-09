@@ -9,7 +9,7 @@ read-only tools. It never changes anything.
 - **Ask AI drawer.** An "Ask AI" button sits in the bottom-right corner of every dashboard page. It opens a
   right-side drawer (30rem wide). On desktop the drawer is non-modal, so the dashboard stays usable. On phones
   (under 640px) it is a full-screen modal sheet. The drawer has a header with a conversation history menu
-  (title and last activity; new, rename, delete), "open full workspace" and close (Esc). Below it are the
+  (title and last activity; new, rename, delete), new conversation and close (Esc). Below it are the
   conversation, which is the only scrolling region, and a composer pinned to the bottom.
 - **Full workspace** (`/dashboard/assistant`). History sidebar, the chat, and on screens 1280px and wider a
   context column listing what Rover AI read in the conversation. On phones this page shows the same
