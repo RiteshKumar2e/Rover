@@ -34,7 +34,10 @@ function stub(configured = true) {
   return calls
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
 
 describe('Rover AI Assistant page', () => {
   it('sends a suggested prompt and renders the streamed, tool-grounded answer', async () => {
@@ -55,5 +58,12 @@ describe('Rover AI Assistant page', () => {
     expect(await screen.findByText('The AI Assistant is not set up on this installation yet.', undefined, { timeout: 20000 })).toBeInTheDocument()
     const prompt = screen.getByRole('button', { name: 'Help me deploy a Next.js application.' })
     expect(prompt.hasAttribute('disabled') || prompt.getAttribute('aria-disabled') === 'true').toBe(true)
+  })
+  it('opens from the floating Ask AI button on any dashboard page', async () => {
+    stub()
+    renderRoute('/dashboard/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask AI' }, { timeout: 20000 }))
+    expect((await screen.findAllByText('Rover AI Assistant')).length).toBeGreaterThan(0)
+    expect(await screen.findByRole('button', { name: 'Explain my build logs.' })).toBeInTheDocument()
   })
 })

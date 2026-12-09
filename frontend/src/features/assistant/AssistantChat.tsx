@@ -64,6 +64,11 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
       const detail = await get<ConversationDetail>(`/api/assistant/conversations/${id}`)
       setMessages(detail.messages)
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) { // deleted elsewhere: start fresh
+        setActiveId(null)
+        setMessages([])
+        return
+      }
       setError(e instanceof ApiError ? e.message : 'Could not open the conversation')
     }
   }, [setActiveId])
