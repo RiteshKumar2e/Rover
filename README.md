@@ -43,11 +43,12 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 | **Git-native deploys** | Deploy from a GitHub repository (with auto-deploy on push) or any public Git URL |
 | **Automatic build detection** | Detects runtime, package manager, root folder, and build/start commands, and shows the evidence for each suggestion |
 | **Isolated, reproducible builds** | Images are built on a dedicated BuildKit builder capped in memory and CPU, behind the egress firewall; build-time secrets never land in image layers |
-| **Fast redeploys** | An unchanged commit reuses its image (no build); dependencies install in their own cached layer, so a code-only change skips `npm ci`; images reach Docker through a private registry that moves only new layers |
+| **Fast redeploys** | An unchanged commit reuses its image (no build), and so does a change to a runtime-only variable (`SECRET_KEY`, `DATABASE_URL`, API keys); only build-time variables (`VITE_*`, `NEXT_PUBLIC_*`, names used in build commands) force a rebuild. Dependencies install in their own cached layer, so a code-only change skips `npm ci`; images reach Docker through a private registry that moves only new layers |
 | **Hardened runtime** | Non-root, read-only filesystem, dropped capabilities, an init process for clean shutdown, resource limits and a dedicated network per service |
 | **Egress firewall** | Customer apps and builds can reach the internet but not the host, private networks or cloud metadata; re-applied automatically after a Docker restart |
 | **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
 | **Full observability** | Live build, deploy and runtime logs, an audit trail of events, deploy history and container metrics |
+| **Operator alerts** | Every failed deploy, deploy warning and failed start/restart/stop of any user is emailed to `ALERT_INBOX`, with the user, service, commit and reason |
 | **Rollbacks and redeploys** | Redeploy, roll back or cancel any deploy from its history |
 | **Encrypted configuration** | Environment variables encrypted at rest with Fernet; `.env` import and bulk edit |
 | **Separated control plane** | The API never runs customer code and has no Docker access |
@@ -74,6 +75,12 @@ Every service is a managed server process; Rover has no static hosting.
   bundled JavaScript front-end first (a `package.json` with a `build` script in `frontend/`, `client/`, `web/`, `ui/`,
   `static_src/`, `assets/` or the root), runs `collectstatic` when `STATIC_ROOT` is set, and warns in the build log when
   `ALLOWED_HOSTS` or `CSRF_TRUSTED_ORIGINS` leave out the service's address or the database is a SQLite file.
+  The default start command is `python manage.py migrate --noinput && gunicorn <project>.wsgi`. No config file is
+  needed; commands already declared in `railway.toml`, `railway.json`, `render.yaml` or a `Procfile` are used instead
+  (Node.js is added to the Python image when those commands run `npm`, `pnpm` or `yarn`). When the settings require
+  a signing key (`SECRET_KEY`, `DJANGO_SECRET_KEY`, ...) that is not set, Rover generates a random one, saves it as a
+  secret under **Environment** and finishes the deploy with a warning; keys of outside services are never invented,
+  and a missing one stops the deploy with the variable's name.
 - **FastAPI / Flask** run on Python, **Express / Fastify / NestJS** on Node.js.
 
 Ruby, PHP and other runtimes are detected but require a `Dockerfile`.
@@ -381,6 +388,7 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 | `PLATFORM_ADMINS` | E-mails that can see the **Infrastructure** and **Administration** pages |
 | `ALLOWED_GIT_HOSTS` | Git hosts that public URLs may point to (default: GitHub, GitLab, Bitbucket) |
 | `EMAIL_BACKEND`, `SMTP_*`, `EMAIL_FROM` | `console` prints verification and reset links to the API log; set SMTP for real e-mail |
+| `ALERT_INBOX` | Operator alerts (comma-separated inboxes): failed deploys, deploy warnings and failed service actions of every user. Empty = off. Only Rover's own warnings count, not build output such as `npm WARN` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | "Sign in with Google" |
 | `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
 | `ROVER_OCI_RUNTIME` | Sandboxed runtime for customer containers, e.g. `runsc` (gVisor) |
@@ -594,6 +602,8 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 | **Connect GitHub** opens a GitHub *404* | `GITHUB_APP_SLUG` must be the app's URL name (`github.com/apps/<slug>`). Rover converts a display name, but check the value after renaming the app |
 | Other users see *"is a private GitHub App"* | Make the app public: GitHub → Settings → Developer settings → GitHub Apps → your app → Advanced → **Make public** |
 | *"Could not determine the runtime"* | Choose **Auto-detect**, **Next.js**, **Django** or a runtime in the service settings and redeploy. An `auto` runtime always takes the detected one |
+| App behind the domain shows *ERR_TOO_MANY_REDIRECTS* | The app redirects to HTTPS but saw `http`. Traefik trusts `X-Forwarded-Proto` only from the edge network (`forwardedHeaders.trustedIPs` in `infrastructure/traefik/traefik.yml`, `172.22.0.0/16`); if `rover_rover-edge` was recreated with another subnet, update that value |
+| Service URLs answer Traefik's *404* after a rebuild | The stack was started without `compose.edge.yml`, so routes were written for `localhost`. Always rebuild with `-f docker-compose.yml -f compose.edge.yml` |
 | Django deploy fails with *"answers 400 Bad Request"* | The app's `ALLOWED_HOSTS` leaves out the service's address. Read it from the environment (see `ROVER_EXTERNAL_HOSTNAME` above) |
 | Dashboard shows *530* errors | Cloudflare cannot reach the tunnel, usually a dropped internet connection. It reconnects on its own; check `docker logs rover-edge-tunnel-1` |
 | Sign-in fails with *"couldn't complete sign-in"* and the API logs `Hrana: http error: timed out` | The Turso database is unreachable from this machine (outage or network). Retry when `curl https://<db>.turso.io/health` answers |
