@@ -81,3 +81,23 @@ export async function streamAnswer(path: string, body: unknown, onEvent: (e: Str
     }
   }
 }
+
+/** Repairs headings the model sometimes mangles, so they render instead of showing raw "###":
+ *  "**### Root cause**", "  ### Fix", "###Verify" and "## Fix:" all become proper headings.
+ *  Lines inside fenced code blocks are left alone. */
+export function normalizeMarkdown(text: string): string {
+  let inFence = false
+  return text.split('\n').map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence
+      return line
+    }
+    if (inFence) return line
+    const wrapped = line.match(/^\s*(\*\*|__|\*|_)\s*(#{1,6})\s*(.+?)\s*\1\s*:?\s*$/)
+    if (wrapped) return `${wrapped[2]} ${wrapped[3].replace(/:$/, '')}`
+    const heading = line.match(/^\s*(?:(#{2,6})\s*|(#)\s+)([^#\s].*?)\s*$/)
+    if (heading) return `${heading[1] ?? heading[2]} ${heading[3].replace(/^(\*\*|__)(.+)\1:?$/, '$2').replace(/:$/, '')}`
+    if (/^\s*#{1,6}\s*$/.test(line)) return '' // a bare "##" left over from a broken heading
+    return line
+  }).join('\n')
+}

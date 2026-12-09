@@ -15,7 +15,7 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { StackItem } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
-import { TOOL_LABELS } from './assistantApi'
+import { TOOL_LABELS, normalizeMarkdown } from './assistantApi'
 
 /** Plain text of rendered Markdown children, used to recognise section headings and callouts. */
 function textOf(node: ReactNode): string {
@@ -109,7 +109,7 @@ export function AssistantMessageView({ role, content, tools = [], stopped, isStr
                   return false
                 }
               }}>
-              {content}
+              {normalizeMarkdown(content)}
             </Markdown>
           ) : null}
           {isStreaming && status ? (
