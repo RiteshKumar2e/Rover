@@ -1,25 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageSquarePlus, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import {
+  Activity, Box, Check, ChevronDown, FileText, Globe, Maximize2, MessageSquarePlus, Pencil, Rocket, Sparkles,
+  Trash2, X, Zap, type LucideIcon,
+} from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { ChatComposer, ChatLayout, ChatMessageList } from '@astryxdesign/core/Chat'
+import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Divider } from '@astryxdesign/core/Divider'
+import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { Grid } from '@astryxdesign/core/Grid'
+import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
 import { List, ListItem } from '@astryxdesign/core/List'
-import { Selector } from '@astryxdesign/core/Selector'
 import { StackItem } from '@astryxdesign/core/Stack'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Timestamp } from '@astryxdesign/core/Timestamp'
 import { VStack } from '@astryxdesign/core/VStack'
 import {
-  SUGGESTED_PROMPTS, streamAnswer, type AssistantMessage, type AssistantStatus, type Conversation,
+  SUGGESTED_PROMPTS, TOOL_LABELS, streamAnswer, type AssistantMessage, type AssistantStatus, type Conversation,
   type ConversationDetail, type StreamEvent,
 } from './assistantApi'
 import { AssistantMessageView } from './AssistantMessageView'
@@ -27,14 +33,22 @@ import { useIsNarrow } from '../../lib/useIsNarrow'
 import { ApiError, del, get, patch, post } from '../../services/api'
 
 const ACTIVE_KEY = 'rover-assistant-conversation'
+const PROMPT_ICONS: LucideIcon[] = [Activity, Rocket, FileText, Box, Globe, Zap]
 
 interface Draft { text: string; status: string; tools: string[] }
 
 /** The whole assistant: conversations, streaming answers, stop, regenerate, rename and delete.
- *  `page` shows a conversation sidebar on wide screens; `panel` (the floating chat) always uses the compact picker. */
-export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel' }) {
+ *  `panel` is the side drawer (its own header, history menu); `page` is the full-page workspace with a history
+ *  sidebar and, on wide screens, a context column. Both share the open conversation through sessionStorage. */
+export function AssistantChat({ variant = 'page', onClose, onExpand }: {
+  variant?: 'page' | 'panel'
+  onClose?: () => void
+  onExpand?: () => void
+}) {
   const qc = useQueryClient()
-  const narrow = useIsNarrow() || variant === 'panel'
+  const isPanel = variant === 'panel'
+  const narrow = useIsNarrow() || isPanel
+  const wide = !useIsNarrow(1280)
   const status = useQuery({ queryKey: ['assistant-status'], queryFn: () => get<AssistantStatus>('/api/assistant/status') })
   const conversations = useQuery({
     queryKey: ['assistant-conversations'], queryFn: () => get<Conversation[]>('/api/assistant/conversations'),
@@ -42,7 +56,7 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   const [activeId, setActiveIdState] = useState<string | null>(null)
   const setActiveId = useCallback((id: string | null) => {
     setActiveIdState(id)
-    // Shared by the floating panel and the full page, so closing the panel keeps the conversation.
+    // Shared by the drawer and the full page, so switching between them keeps the conversation.
     if (id) sessionStorage.setItem(ACTIVE_KEY, id)
     else sessionStorage.removeItem(ACTIVE_KEY)
   }, [])
@@ -161,36 +175,58 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   })
 
   const configured = status.data?.configured ?? true
+  const maxChars = status.data?.max_message_chars ?? 6000
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const list = conversations.data ?? []
   const activeConversation = list.find((c) => c.id === activeId) ?? null
+  const hasMessages = messages.length > 0 || streaming
 
-  const sidebar = narrow ? (
-    <HStack gap={1} vAlign="center">
-      <StackItem size="fill">
-        <Selector label="Conversation" isLabelHidden={variant === 'panel'} size={variant === 'panel' ? 'sm' : 'md'}
-          value={activeId ?? undefined} placeholder="New conversation"
-          options={list.map((c) => ({ value: c.id, label: c.title }))}
-          onChange={(v) => { if (v) void open(v) }} />
-      </StackItem>
-      {activeConversation ? (
-        <>
-          <IconButton label="Rename conversation" size="sm" variant="ghost" icon={<Icon icon={Pencil} />}
-            onClick={() => setRenaming(activeConversation)} />
-          <IconButton label="Delete conversation" size="sm" variant="ghost" icon={<Icon icon={Trash2} />}
-            onClick={() => setDeleting(activeConversation)} />
-        </>
-      ) : null}
-      <IconButton label="New conversation" size="sm" variant="ghost" icon={<Icon icon={MessageSquarePlus} />}
-        onClick={startNew} />
-    </HStack>
-  ) : (
+  const historyMenu = (
+    <ConversationMenu list={list} active={activeConversation} isLoading={conversations.isLoading}
+      onOpen={(id) => void open(id)} onNew={startNew}
+      onRename={setRenaming} onDelete={setDeleting} />
+  )
+
+  const panelHeader = (
+    <VStack gap={3} padding={4}>
+      <HStack gap={3} vAlign="center">
+        <Card padding={2} variant="muted">
+          <Icon icon={Sparkles} color="accent" />
+        </Card>
+        <StackItem size="fill">
+          <VStack gap={0}>
+            <Text weight="semibold">Rover AI</Text>
+            <Text type="supporting" color="secondary">Developer support assistant</Text>
+          </VStack>
+        </StackItem>
+        <HStack gap={1}>
+          <IconButton label="New conversation" tooltip="New conversation" size="sm" variant="ghost"
+            icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} />
+          {onExpand ? (
+            <IconButton label="Open full workspace" tooltip="Open full workspace" size="sm" variant="ghost"
+              icon={<Icon icon={Maximize2} />} onClick={onExpand} />
+          ) : null}
+          {onClose ? (
+            <IconButton label="Close Rover AI" tooltip="Close (Esc)" size="sm" variant="ghost"
+              icon={<Icon icon={X} />} onClick={onClose} />
+          ) : null}
+        </HStack>
+      </HStack>
+      <HStack gap={2} vAlign="center">
+        <StackItem size="fill">{historyMenu}</StackItem>
+        <WorkspaceIndicator />
+      </HStack>
+    </VStack>
+  )
+
+  const historySidebar = (
     <Card padding={2} height="100%">
       <VStack gap={2} height="100%">
         <Button label="New conversation" icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} width="100%" />
+        <Text type="supporting" color="secondary" weight="semibold">Recent</Text>
         <StackItem size="fill" isScrollable>
           {list.length === 0 ? (
-            <Text type="supporting" color="secondary">Your conversations appear here.</Text>
+            <Text type="supporting" color="secondary">No conversations yet. Ask a question to start one.</Text>
           ) : (
             <List density="compact">
               {list.map((c) => (
@@ -199,10 +235,10 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
                   onClick={() => void open(c.id)}
                   endContent={c.id === activeId ? (
                     <HStack gap={0}>
-                      <IconButton label="Rename conversation" size="sm" variant="ghost" icon={<Icon icon={Pencil} />}
-                        onClick={() => setRenaming(c)} />
-                      <IconButton label="Delete conversation" size="sm" variant="ghost" icon={<Icon icon={Trash2} />}
-                        onClick={() => setDeleting(c)} />
+                      <IconButton label="Rename conversation" tooltip="Rename" size="sm" variant="ghost"
+                        icon={<Icon icon={Pencil} />} onClick={() => setRenaming(c)} />
+                      <IconButton label="Delete conversation" tooltip="Delete" size="sm" variant="ghost"
+                        icon={<Icon icon={Trash2} />} onClick={() => setDeleting(c)} />
                     </HStack>
                   ) : null} />
               ))}
@@ -214,12 +250,23 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   )
 
   const empty = (
-    <VStack gap={4} hAlign="center">
-      <EmptyState icon={<Icon icon={Sparkles} />} title="Rover AI Assistant"
-        description="Ask about deploying, build and runtime errors, domains or your own services. It reads your Rover logs and settings; it never changes anything." />
-      <Grid columns={{ minWidth: variant === 'panel' ? 160 : 220 }} gap={2} width="100%">
-        {SUGGESTED_PROMPTS.map((p) => (
-          <Button key={p} label={p} variant="secondary" onClick={() => void send(p)} isDisabled={!configured} />
+    <VStack gap={5} hAlign="center" padding={isPanel ? 4 : 6}>
+      <VStack gap={3} hAlign="center">
+        <Card padding={3} variant="muted"><Icon icon={Sparkles} color="accent" size="lg" /></Card>
+        <Heading level={2} justify="center">How can I help?</Heading>
+        <Text color="secondary" justify="center">
+          Get help with deployments, build errors, infrastructure and your services.
+        </Text>
+      </VStack>
+      <Grid columns={{ minWidth: isPanel ? 170 : 220 }} gap={2} width="100%">
+        {SUGGESTED_PROMPTS.map((p, i) => (
+          <ClickableCard key={p} label={p} padding={3} isDisabled={!configured} onClick={() => void send(p)}
+            height="100%">
+            <HStack gap={2} vAlign="start">
+              <Icon icon={PROMPT_ICONS[i] ?? Sparkles} color="secondary" size="sm" />
+              <StackItem size="fill"><Text type="supporting">{p}</Text></StackItem>
+            </HStack>
+          </ClickableCard>
         ))}
       </Grid>
     </VStack>
@@ -227,45 +274,42 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
 
   const chat = (
     <ChatLayout
-      density={variant === 'panel' ? 'compact' : 'balanced'}
-      emptyState={messages.length || streaming ? undefined : empty}
+      density={isPanel ? 'compact' : 'balanced'}
+      emptyState={hasMessages ? undefined : empty}
       composer={
         <ChatComposer value={input} onChange={setInput} onSubmit={(v) => void send(v)}
           placeholder={configured ? 'Ask about a deployment, an error or a framework…' : 'The assistant is not set up yet'}
           isDisabled={!configured} isStopShown={streaming} onStop={() => abort.current?.abort()}
-          status={error ? { type: 'error', message: error } : undefined} />
+          status={error ? { type: 'error', message: error }
+            : input.length > maxChars ? { type: 'error', message: `Keep it under ${maxChars} characters (${input.length} now).` }
+              : undefined}
+          footerActions={
+            <Text type="supporting" color="secondary">
+              {input.length > maxChars * 0.8 ? `${input.length} / ${maxChars} · ` : ''}Read-only · Enter to send, Shift+Enter for a new line
+            </Text>
+          } />
       }>
-      {messages.length || streaming ? <ChatMessageList isStreaming={streaming}>
-        {messages.map((m) => (
-          <AssistantMessageView key={m.id} role={m.role} content={m.content} tools={m.tools} stopped={m.stopped}
-            onRegenerate={m.id === lastAssistant?.id && !streaming && configured ? () => void regenerate() : undefined} />
-        ))}
-        {draft ? (
-          <AssistantMessageView role="assistant" content={draft.text} tools={draft.tools} isStreaming status={draft.status} />
-        ) : null}
-      </ChatMessageList> : null}
+      {hasMessages ? (
+        <ChatMessageList isStreaming={streaming}>
+          {messages.map((m) => (
+            <AssistantMessageView key={m.id} role={m.role} content={m.content} tools={m.tools} stopped={m.stopped}
+              onRegenerate={m.id === lastAssistant?.id && !streaming && configured ? () => void regenerate() : undefined} />
+          ))}
+          {draft ? (
+            <AssistantMessageView role="assistant" content={draft.text} tools={draft.tools} isStreaming status={draft.status} />
+          ) : null}
+        </ChatMessageList>
+      ) : null}
     </ChatLayout>
   )
 
-  return (
-    <VStack gap={3} height="100%">
-      {status.data && !status.data.configured ? (
-        <Banner status="warning" title="The AI Assistant is not set up on this installation yet."
-          description="The operator needs to set GROQ_API_KEY on the Rover server." />
-      ) : null}
-      {narrow ? (
-        <>
-          {sidebar}
-          <StackItem size="fill">{chat}</StackItem>
-        </>
-      ) : (
-        <StackItem size="fill">
-          <HStack gap={4} height="100%">
-            <VStack width="17rem" height="100%">{sidebar}</VStack>
-            <StackItem size="fill">{chat}</StackItem>
-          </HStack>
-        </StackItem>
-      )}
+  const notConfigured = status.data && !status.data.configured ? (
+    <Banner status="warning" title="Rover AI is not set up on this installation yet."
+      description="The operator needs to set GROQ_API_KEY on the Rover server." />
+  ) : null
+
+  const dialogs = (
+    <>
       {renaming ? (
         <RenameDialog conversation={renaming} isSaving={rename.isPending}
           error={rename.error instanceof ApiError ? rename.error.message : rename.error ? 'Could not rename' : null}
@@ -285,7 +329,119 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
           </VStack>
         </Dialog>
       ) : null}
+    </>
+  )
+
+  if (isPanel) {
+    // One fixed-height column: header and composer stay put, only the message area scrolls.
+    return (
+      <VStack height="100%">
+        {panelHeader}
+        <Divider />
+        {notConfigured ? <VStack padding={3}>{notConfigured}</VStack> : null}
+        <StackItem size="fill" isScrollable>{chat}</StackItem>
+        {dialogs}
+      </VStack>
+    )
+  }
+
+  const usedTools = [...new Set(messages.flatMap((m) => m.tools))]
+  return (
+    <VStack gap={3} height="100%">
+      {notConfigured}
+      {narrow ? (
+        <>
+          <HStack gap={2} vAlign="center">
+            <StackItem size="fill">{historyMenu}</StackItem>
+            <IconButton label="New conversation" tooltip="New conversation" variant="ghost"
+              icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} />
+          </HStack>
+          <StackItem size="fill" isScrollable>{chat}</StackItem>
+        </>
+      ) : (
+        <StackItem size="fill" isScrollable>
+          <HStack gap={4} height="100%">
+            <VStack width="17rem" height="100%">{historySidebar}</VStack>
+            <StackItem size="fill" isScrollable>{chat}</StackItem>
+            {wide ? <VStack width="16rem" height="100%"><ContextPanel tools={usedTools} /></VStack> : null}
+          </HStack>
+        </StackItem>
+      )}
+      {dialogs}
     </VStack>
+  )
+}
+
+function WorkspaceIndicator() {
+  return (
+    <HStack gap={1} vAlign="center">
+      <StatusDot variant="success" label="Connected" />
+      <Text type="supporting" color="secondary">Connected to your Rover workspace</Text>
+    </HStack>
+  )
+}
+
+/** Conversation history: titles with last activity, new, switch, rename and delete. */
+function ConversationMenu({ list, active, isLoading, onOpen, onNew, onRename, onDelete }: {
+  list: Conversation[]
+  active: Conversation | null
+  isLoading: boolean
+  onOpen: (id: string) => void
+  onNew: () => void
+  onRename: (c: Conversation) => void
+  onDelete: (c: Conversation) => void
+}) {
+  const recent: DropdownMenuOption[] = list.length
+    ? list.slice(0, 20).map((c) => ({
+      id: c.id, label: c.title, onClick: () => onOpen(c.id),
+      description: <Timestamp value={c.updated_at} format="relative" />,
+      endContent: c.id === active?.id ? <Icon icon={Check} color="accent" size="sm" /> : undefined,
+    }))
+    : [{ id: 'none', label: isLoading ? 'Loading…' : 'No conversations yet', isDisabled: true }]
+  const items: DropdownMenuOption[] = [
+    { id: 'new', label: 'New conversation', icon: MessageSquarePlus, onClick: onNew },
+    { type: 'section', id: 'recent', title: 'Recent', items: recent as never },
+    ...(active ? [
+      { type: 'divider' } as const,
+      { id: 'rename', label: 'Rename conversation', icon: Pencil, onClick: () => onRename(active) },
+      { id: 'delete', label: 'Delete conversation', icon: Trash2, variant: 'destructive' as const, onClick: () => onDelete(active) },
+    ] : []),
+  ]
+  return (
+    <DropdownMenu items={items} menuWidth="min(22rem, calc(100vw - 2rem))" menuMaxHeight={420} alignment="start"
+      button={{ label: active?.title ?? 'New conversation', size: 'sm', variant: 'secondary',
+        endContent: <Icon icon={ChevronDown} size="sm" />, tooltip: 'Conversation history' }}
+      hasChevron={false} />
+  )
+}
+
+/** Full-page only: what the assistant looked at in this conversation, and what it can and cannot do. */
+function ContextPanel({ tools }: { tools: string[] }) {
+  return (
+    <Card padding={4} height="100%">
+      <VStack gap={4}>
+        <VStack gap={1}>
+          <Text weight="semibold">Context</Text>
+          <WorkspaceIndicator />
+        </VStack>
+        <VStack gap={2}>
+          <Text type="supporting" color="secondary" weight="semibold">Read in this conversation</Text>
+          {tools.length ? (
+            <List density="compact">
+              {tools.map((t) => <ListItem key={t} label={TOOL_LABELS[t] ?? t} />)}
+            </List>
+          ) : (
+            <Text type="supporting" color="secondary">Nothing yet. Ask about a service and Rover AI reads its logs and settings.</Text>
+          )}
+        </VStack>
+        <VStack gap={1}>
+          <Text type="supporting" color="secondary" weight="semibold">Access</Text>
+          <Text type="supporting" color="secondary">
+            Read-only. Rover AI never redeploys, restarts or changes settings, and never sees environment variable values.
+          </Text>
+        </VStack>
+      </VStack>
+    </Card>
   )
 }
 
