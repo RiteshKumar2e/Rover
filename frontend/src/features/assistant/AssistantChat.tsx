@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity, Box, Check, ChevronDown, FileText, Globe, Maximize2, MessageSquarePlus, Pencil, Rocket, Sparkles,
+  Activity, Box, Check, ChevronDown, FileText, Globe, Maximize2, MessageSquarePlus, Pencil, Rocket,
   Trash2, X, Zap, type LucideIcon,
 } from 'lucide-react'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -29,6 +29,7 @@ import {
   type ConversationDetail, type StreamEvent,
 } from './assistantApi'
 import { AssistantMessageView } from './AssistantMessageView'
+import { RoverGlyph } from '../../components/RoverLogo'
 import { useIsNarrow } from '../../lib/useIsNarrow'
 import { ApiError, del, get, patch, post } from '../../services/api'
 
@@ -192,7 +193,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
     <VStack gap={3} padding={4}>
       <HStack gap={3} vAlign="center">
         <Card padding={2} variant="muted">
-          <Icon icon={Sparkles} color="accent" />
+          <Icon icon={RoverGlyph} />
         </Card>
         <StackItem size="fill">
           <VStack gap={0}>
@@ -253,7 +254,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
   const empty = (
     <VStack gap={5} hAlign="center" padding={isPanel ? 4 : 6}>
       <VStack gap={3} hAlign="center">
-        <Card padding={3} variant="muted"><Icon icon={Sparkles} color="accent" size="lg" /></Card>
+        <Card padding={3} variant="muted"><Icon icon={RoverGlyph} size="lg" /></Card>
         <Heading level={2} justify="center">How can I help?</Heading>
         <Text color="secondary" justify="center">
           Get help with deployments, build errors, infrastructure and your services.
@@ -264,7 +265,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
           <ClickableCard key={p} label={p} padding={3} isDisabled={!configured} onClick={() => void send(p)}
             height="100%">
             <HStack gap={2} vAlign="center" height="100%">
-              <Icon icon={PROMPT_ICONS[i] ?? Sparkles} color="accent" size="sm" />
+              <Icon icon={PROMPT_ICONS[i] ?? Rocket} color="accent" size="sm" />
               <StackItem size="fill"><Text>{p}</Text></StackItem>
             </HStack>
           </ClickableCard>

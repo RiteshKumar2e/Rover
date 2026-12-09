@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Sparkles } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
 import { Drawer } from '@astryxdesign/core/Drawer'
 import { Icon } from '@astryxdesign/core/Icon'
 import { AssistantChat } from './AssistantChat'
+import { RoverGlyph } from '../../components/RoverLogo'
 import { useIsNarrow } from '../../lib/useIsNarrow'
 
 /** "Ask AI" in the bottom-right corner of every dashboard page; opens Rover AI in a right-side drawer.
@@ -19,7 +19,7 @@ export function AssistantLauncher() {
     <>
       {isOpen ? null : (
         <Button className="rover-assistant-launcher" variant="secondary" label="Ask AI"
-          icon={<Icon icon={Sparkles} color="accent" />} aria-haspopup="dialog" onClick={() => setOpen(true)} />
+          icon={<Icon icon={RoverGlyph} />} aria-haspopup="dialog" onClick={() => setOpen(true)} />
       )}
       <Drawer isOpen={isOpen} onOpenChange={setOpen} label="Rover AI" side="end" width="min(30rem, 100vw)"
         padding={0} hasScrim={phone} experimental={{ isFullWidthOnMobile: true }} className="rover-assistant-drawer">
