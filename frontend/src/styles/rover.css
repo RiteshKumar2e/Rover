@@ -802,6 +802,8 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   inset-block-end: var(--spacing-6);
   inset-inline-end: var(--spacing-6);
   z-index: 40;
+  border-radius: var(--radius-full);
+  padding-inline: var(--spacing-5);
   box-shadow: var(--shadow-high);
 }
 @media (max-width: 720px) {

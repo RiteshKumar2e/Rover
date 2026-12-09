@@ -166,21 +166,23 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   const activeConversation = list.find((c) => c.id === activeId) ?? null
 
   const sidebar = narrow ? (
-    <HStack gap={2} vAlign="end">
+    <HStack gap={1} vAlign="center">
       <StackItem size="fill">
-        <Selector label="Conversation" value={activeId ?? undefined} placeholder="New conversation"
+        <Selector label="Conversation" isLabelHidden={variant === 'panel'} size={variant === 'panel' ? 'sm' : 'md'}
+          value={activeId ?? undefined} placeholder="New conversation"
           options={list.map((c) => ({ value: c.id, label: c.title }))}
           onChange={(v) => { if (v) void open(v) }} />
       </StackItem>
       {activeConversation ? (
         <>
-          <IconButton label="Rename conversation" variant="ghost" icon={<Icon icon={Pencil} />}
+          <IconButton label="Rename conversation" size="sm" variant="ghost" icon={<Icon icon={Pencil} />}
             onClick={() => setRenaming(activeConversation)} />
-          <IconButton label="Delete conversation" variant="ghost" icon={<Icon icon={Trash2} />}
+          <IconButton label="Delete conversation" size="sm" variant="ghost" icon={<Icon icon={Trash2} />}
             onClick={() => setDeleting(activeConversation)} />
         </>
       ) : null}
-      <IconButton label="New conversation" icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} />
+      <IconButton label="New conversation" size="sm" variant="ghost" icon={<Icon icon={MessageSquarePlus} />}
+        onClick={startNew} />
     </HStack>
   ) : (
     <Card padding={2} height="100%">

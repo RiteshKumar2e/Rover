@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { Maximize2, Sparkles } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
+import { Sparkles, X } from 'lucide-react'
 import { Button } from '@astryxdesign/core/Button'
+import { Divider } from '@astryxdesign/core/Divider'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Icon } from '@astryxdesign/core/Icon'
 import { IconButton } from '@astryxdesign/core/IconButton'
@@ -15,7 +16,6 @@ import { AssistantChat } from './AssistantChat'
  *  The panel stays open while you move around the dashboard (no light dismiss) and keeps its conversation. */
 export function AssistantLauncher() {
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const [isOpen, setOpen] = useState(false)
   if (pathname.startsWith('/dashboard/assistant')) return null // the full page is already open
   return (
@@ -24,28 +24,37 @@ export function AssistantLauncher() {
       onOpenChange={setOpen}
       placement="above"
       alignment="end"
-      width="min(28rem, calc(100vw - 2rem))"
-      padding={3}
+      width="min(26rem, calc(100vw - 2rem))"
+      padding={0}
       label="Rover AI Assistant"
       isModal={false}
       hasLightDismiss={false}
-      hasCloseButton
-      closeButtonLabel="Close assistant"
       content={
-        <VStack gap={2} height="min(40rem, calc(100dvh - 9rem))">
-          <HStack gap={2} vAlign="center">
-            <Icon icon={Sparkles} color="accent" />
-            <StackItem size="fill"><Text weight="semibold">Rover AI Assistant</Text></StackItem>
-            <IconButton label="Open full page" size="sm" variant="ghost" icon={<Icon icon={Maximize2} />}
-              onClick={() => { setOpen(false); navigate('/dashboard/assistant') }} />
+        <VStack height="min(38rem, calc(100dvh - 8rem))">
+          <HStack gap={3} vAlign="center" padding={3}>
+            <Icon icon={Sparkles} color="accent" size="lg" />
+            <StackItem size="fill">
+              <VStack gap={0}>
+                <Text weight="semibold">Rover AI</Text>
+                <Text type="supporting" color="secondary">Reads your services and logs · never changes anything</Text>
+              </VStack>
+            </StackItem>
+            <IconButton label="Close assistant" size="sm" variant="ghost" icon={<Icon icon={X} />}
+              onClick={() => setOpen(false)} />
           </HStack>
-          <StackItem size="fill">{isOpen ? <AssistantChat variant="panel" /> : null}</StackItem>
+          <Divider />
+          <StackItem size="fill">
+            <VStack padding={3} height="100%">
+              {isOpen ? <AssistantChat variant="panel" /> : null}
+            </VStack>
+          </StackItem>
         </VStack>
       }>
       {(trigger) => (
         <Button ref={trigger.ref} onClick={() => trigger.onClick()} aria-haspopup={trigger['aria-haspopup']}
           aria-expanded={trigger['aria-expanded']} aria-controls={trigger['aria-controls']}
-          className="rover-assistant-launcher" variant="primary" label="Ask AI" icon={<Icon icon={Sparkles} />} />
+          className="rover-assistant-launcher" variant="primary" size="lg" elevation="high"
+          label={isOpen ? 'Close' : 'Ask AI'} icon={<Icon icon={isOpen ? X : Sparkles} />} />
       )}
     </Popover>
   )
