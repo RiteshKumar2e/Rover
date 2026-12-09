@@ -53,7 +53,7 @@ function SectionHeading({ children }: { level: number; children: ReactNode }) {
 function Callout({ children }: { children: ReactNode }) {
   const warning = /^(warning|caution|important|danger)\b/.test(textOf(children).trim().toLowerCase())
   return (
-    <Card padding={3} variant={warning ? 'orange' : 'muted'}>
+    <Card padding={3} variant="muted">
       <HStack gap={2} vAlign="start">
         <Icon icon={warning ? AlertTriangle : Info} color={warning ? 'warning' : 'secondary'} size="sm" />
         <StackItem size="fill">{Children.toArray(children)}</StackItem>
@@ -101,7 +101,7 @@ export function AssistantMessageView({ role, content, tools = [], stopped, isStr
       <ChatMessageBubble variant="ghost" width="100%">
         <VStack gap={2}>
           {content ? (
-            <Markdown isStreaming={isStreaming} density="compact" components={MARKDOWN_COMPONENTS}
+            <Markdown isStreaming={isStreaming} components={MARKDOWN_COMPONENTS}
               onLinkClick={(href, e) => {
                 if (href.startsWith('/')) { // Rover pages open inside the app
                   e.preventDefault()

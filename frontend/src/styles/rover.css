@@ -825,3 +825,11 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   padding-block-end: env(safe-area-inset-bottom, 0rem);
   overflow-x: hidden;
 }
+/* Bounds the chat so ChatLayout is the only scroller and its composer stays pinned to the bottom. */
+.rover-assistant-chat-slot.rover-assistant-chat-slot {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}

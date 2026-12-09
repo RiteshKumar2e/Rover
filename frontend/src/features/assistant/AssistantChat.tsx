@@ -262,9 +262,9 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
         {SUGGESTED_PROMPTS.map((p, i) => (
           <ClickableCard key={p} label={p} padding={3} isDisabled={!configured} onClick={() => void send(p)}
             height="100%">
-            <HStack gap={2} vAlign="start">
-              <Icon icon={PROMPT_ICONS[i] ?? Sparkles} color="secondary" size="sm" />
-              <StackItem size="fill"><Text type="supporting">{p}</Text></StackItem>
+            <HStack gap={2} vAlign="center" height="100%">
+              <Icon icon={PROMPT_ICONS[i] ?? Sparkles} color="accent" size="sm" />
+              <StackItem size="fill"><Text>{p}</Text></StackItem>
             </HStack>
           </ClickableCard>
         ))}
@@ -339,7 +339,7 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
         {panelHeader}
         <Divider />
         {notConfigured ? <VStack padding={3}>{notConfigured}</VStack> : null}
-        <StackItem size="fill" isScrollable>{chat}</StackItem>
+        <StackItem size="fill" className="rover-assistant-chat-slot">{chat}</StackItem>
         {dialogs}
       </VStack>
     )
@@ -356,13 +356,13 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
             <IconButton label="New conversation" tooltip="New conversation" variant="ghost"
               icon={<Icon icon={MessageSquarePlus} />} onClick={startNew} />
           </HStack>
-          <StackItem size="fill" isScrollable>{chat}</StackItem>
+          <StackItem size="fill" className="rover-assistant-chat-slot">{chat}</StackItem>
         </>
       ) : (
-        <StackItem size="fill" isScrollable>
+        <StackItem size="fill" className="rover-assistant-chat-slot">
           <HStack gap={4} height="100%">
             <VStack width="17rem" height="100%">{historySidebar}</VStack>
-            <StackItem size="fill" isScrollable>{chat}</StackItem>
+            <StackItem size="fill" className="rover-assistant-chat-slot">{chat}</StackItem>
             {wide ? <VStack width="16rem" height="100%"><ContextPanel tools={usedTools} /></VStack> : null}
           </HStack>
         </StackItem>
@@ -375,8 +375,8 @@ export function AssistantChat({ variant = 'page', onClose, onExpand }: {
 function WorkspaceIndicator() {
   return (
     <HStack gap={1} vAlign="center">
-      <StatusDot variant="success" label="Connected" />
-      <Text type="supporting" color="secondary">Connected to your Rover workspace</Text>
+      <StatusDot variant="success" label="Connected to your Rover workspace" tooltip="Connected to your Rover workspace" />
+      <Text type="supporting" color="secondary" maxLines={1}>Workspace connected</Text>
     </HStack>
   )
 }
