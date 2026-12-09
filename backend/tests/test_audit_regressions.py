@@ -19,7 +19,8 @@ from tests.test_github_access import _create, _sign, github, tenants  # noqa: F4
 
 # A body that passes validation of every write endpoint, so authorization (not a 422) decides the answer.
 GENERIC_BODY = {"name": "pwned", "description": "pwned", "key": "PWNED", "value": "x", "is_secret": False,
-                "hostname": "pwned-by-outsider.example.com", "fields": ["build_command"], "auto_deploy": False}
+                "hostname": "pwned-by-outsider.example.com", "fields": ["build_command"], "auto_deploy": False,
+                "title": "pwned", "content": "pwned"}
 
 SECRET_VALUE = "alice-only-secret-value"
 
@@ -101,6 +102,9 @@ def test_outsider_cannot_read_or_change_any_resource_of_another_org(alice_world)
         assert db.get(Project, ids["project_id"]).deleted_at is None
         assert db.get(Domain, ids["domain_id"]).deleted_at is None
         assert db.query(Domain).filter_by(hostname=GENERIC_BODY["hostname"]).count() == 0
+        from app.models import AssistantConversation, AssistantMessage
+        assert db.get(AssistantConversation, ids["conversation_id"]).title != "pwned"
+        assert db.query(AssistantMessage).filter_by(conversation_id=ids["conversation_id"]).count() == 0
     env = a["client"].get(f"/api/services/{sid}/env").json()
     assert "PWNED" not in [e["key"] for e in env] and "ALICE_KEY" in [e["key"] for e in env]
 
