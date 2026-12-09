@@ -26,6 +26,8 @@ import { AssistantMessageView } from './AssistantMessageView'
 import { useIsNarrow } from '../../lib/useIsNarrow'
 import { ApiError, del, get, patch, post } from '../../services/api'
 
+const ACTIVE_KEY = 'rover-assistant-conversation'
+
 interface Draft { text: string; status: string; tools: string[] }
 
 /** The whole assistant: conversations, streaming answers, stop, regenerate, rename and delete.
@@ -37,7 +39,13 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
   const conversations = useQuery({
     queryKey: ['assistant-conversations'], queryFn: () => get<Conversation[]>('/api/assistant/conversations'),
   })
-  const [activeId, setActiveId] = useState<string | null>(null)
+  const [activeId, setActiveIdState] = useState<string | null>(null)
+  const setActiveId = useCallback((id: string | null) => {
+    setActiveIdState(id)
+    // Shared by the floating panel and the full page, so closing the panel keeps the conversation.
+    if (id) sessionStorage.setItem(ACTIVE_KEY, id)
+    else sessionStorage.removeItem(ACTIVE_KEY)
+  }, [])
   const [messages, setMessages] = useState<AssistantMessage[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -58,9 +66,13 @@ export function AssistantChat({ variant = 'page' }: { variant?: 'page' | 'panel'
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not open the conversation')
     }
-  }, [])
+  }, [setActiveId])
 
-  useEffect(() => () => abort.current?.abort(), [])
+  useEffect(() => {
+    const saved = sessionStorage.getItem(ACTIVE_KEY)
+    if (saved) void open(saved)
+    return () => abort.current?.abort()
+  }, [open])
 
   const refreshList = () => qc.invalidateQueries({ queryKey: ['assistant-conversations'] })
 

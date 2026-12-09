@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { poll } from '../services/polling'
+import { AssistantLauncher } from '../features/assistant/AssistantLauncher'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -393,6 +394,7 @@ export function DashboardLayout() {
       <ScrollReset />
       {narrow ? <MobileContextBar /> : null}
       <Outlet />
+      <AssistantLauncher />
     </AppShell>
   )
 }
