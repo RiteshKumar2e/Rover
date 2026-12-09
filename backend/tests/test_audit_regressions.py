@@ -46,6 +46,8 @@ def alice_world(tenants):  # noqa: F811
     assert a["client"].put(f"/api/services/{sid}/env", json={"key": "ALICE_KEY", "value": SECRET_VALUE,
                                                                "is_secret": True}).status_code == 200
     d = a["client"].post(f"/api/services/{sid}/domains", json={"hostname": "alice-app.example.com"})
+    convo = a["client"].post("/api/assistant/conversations", json={})
+    assert convo.status_code == 201, convo.text
     assert d.status_code in (200, 201), d.text
     with SessionLocal() as db:
         dep = db.query(Deployment).filter_by(service_id=sid).first()
@@ -59,7 +61,8 @@ def alice_world(tenants):  # noqa: F811
         message_id = msg.id
     ids = {"org_id": a["org_id"], "project_id": project_id, "service_id": sid, "deployment_id": dep.id,
            "key": "ALICE_KEY", "domain_id": domain.id, "installation_pk": a["inst"],
-           "region_id": "local", "slug": "free", "user_id": alice_id, "message_id": message_id}
+           "region_id": "local", "slug": "free", "user_id": alice_id, "message_id": message_id,
+           "conversation_id": convo.json()["id"]}
     return a, b, ids
 
 
