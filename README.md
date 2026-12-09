@@ -48,6 +48,7 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 | **Egress firewall** | Customer apps and builds can reach the internet but not the host, private networks or cloud metadata; re-applied automatically after a Docker restart |
 | **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
 | **Full observability** | Live build, deploy and runtime logs, an audit trail of events, deploy history and container metrics |
+| **AI Assistant** | Groq-powered help on `/dashboard/assistant`: answers grounded in Rover's docs and the user's own deployments, logs and settings through read-only tools; streamed, with saved conversations ([docs/assistant.md](docs/assistant.md)) |
 | **Operator alerts** | Every failed deploy, deploy warning and failed start/restart/stop of any user is emailed to `ALERT_INBOX`, with the user, service, commit and reason |
 | **Rollbacks and redeploys** | Redeploy, roll back or cancel any deploy from its history |
 | **Encrypted configuration** | Environment variables encrypted at rest with Fernet; `.env` import and bulk edit |
@@ -388,6 +389,7 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 | `PLATFORM_ADMINS` | E-mails that can see the **Infrastructure** and **Administration** pages |
 | `ALLOWED_GIT_HOSTS` | Git hosts that public URLs may point to (default: GitHub, GitLab, Bitbucket) |
 | `EMAIL_BACKEND`, `SMTP_*`, `EMAIL_FROM` | `console` prints verification and reset links to the API log; set SMTP for real e-mail |
+| `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_MAX_TOKENS`, `GROQ_TEMPERATURE` | Rover AI Assistant (server-side only; empty key = assistant off). See [docs/assistant.md](docs/assistant.md) |
 | `ALERT_INBOX` | Operator alerts (comma-separated inboxes): failed deploys, deploy warnings and failed service actions of every user. Empty = off. Only Rover's own warnings count, not build output such as `npm WARN` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | "Sign in with Google" |
 | `TURNSTILE_SECRET_KEY` | Adds a Cloudflare Turnstile challenge to sign-up and password reset (pair with `VITE_TURNSTILE_SITE_KEY`) |
