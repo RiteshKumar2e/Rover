@@ -34,5 +34,6 @@ Element.prototype.scrollIntoView ??= () => {}
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true }
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false }
 HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) { this.open = true }
-HTMLElement.prototype.showPopover ??= function (this: HTMLElement) { this.setAttribute("data-popover-open", "") }
-HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) { this.removeAttribute("data-popover-open") }
+// jsdom has no popover API; a non-modal Drawer opens its <dialog> with showPopover().
+HTMLElement.prototype.showPopover ??= function (this: HTMLElement) { if (this instanceof HTMLDialogElement) this.open = true }
+HTMLElement.prototype.hidePopover ??= function (this: HTMLElement) { if (this instanceof HTMLDialogElement) this.open = false }
