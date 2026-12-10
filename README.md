@@ -48,7 +48,7 @@ routes traffic to it, and gives you live logs, events, metrics and deploy histor
 | **Egress firewall** | Customer apps and builds can reach the internet but not the host, private networks or cloud metadata; re-applied automatically after a Docker restart |
 | **Zero-downtime safety** | Traffic switches only after a health check passes; a failed deploy leaves the previous version serving |
 | **Full observability** | Live build, deploy and runtime logs, an audit trail of events, deploy history and container metrics |
-| **AI Assistant** | Groq-powered help on `/dashboard/assistant`: answers grounded in Rover's docs and the user's own deployments, logs and settings through read-only tools; streamed, with saved conversations ([docs/assistant.md](docs/assistant.md)) |
+| **Rover AI** | Groq-powered developer support assistant, opened from the **Ask AI** button on every dashboard page (a right-side drawer, closes with Esc) or as a full workspace at `/dashboard/assistant` with a history sidebar. Answers are grounded in Rover's docs and the user's own deployments, logs and settings through read-only tools, streamed, and laid out as Error summary / Root cause / Fix / Commands / Verify sections with copyable code. Conversations are saved and can be renamed or deleted ([docs/assistant.md](docs/assistant.md)) |
 | **Operator alerts** | Every failed deploy, deploy warning and failed start/restart/stop of any user is emailed to `ALERT_INBOX`, with the user, service, commit and reason |
 | **Rollbacks and redeploys** | Redeploy, roll back or cancel any deploy from its history |
 | **Encrypted configuration** | Environment variables encrypted at rest with Fernet; `.env` import and bulk edit |
