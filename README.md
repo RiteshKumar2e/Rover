@@ -209,6 +209,7 @@ the only component with Docker access, picks it up.
 | **Worker** | Python 3.12, ARQ on Redis 7, Docker Engine with BuildKit |
 | **Gateway** | Traefik v3 (file-provider routes written by the worker) |
 | **Data** | Turso (hosted libSQL) |
+| **AI** | Groq (`openai/gpt-oss-120b` by default) for Rover AI, called only from the API |
 | **Edge** | Cloudflare Tunnel (named tunnel for the domain, Quick Tunnels as fallback) |
 | **Monitoring** *(optional)* | Prometheus, Loki and Grafana via the `monitoring` Compose profile |
 
@@ -217,7 +218,7 @@ the only component with Docker access, picks it up.
 | Component | Responsibility | Runs as |
 |---|---|---|
 | **frontend** | React + TypeScript + Vite app served by nginx. Proxies `/api` to the API on the same origin so session cookies work | Container on `127.0.0.1:8080` |
-| **api** | FastAPI control plane: authentication, GitHub integration, projects, services and deploy records. Never runs customer code and has no Docker access | Container |
+| **api** | FastAPI control plane: authentication, GitHub integration, projects, services and deploy records, plus the Rover AI chat endpoint. Never runs customer code and has no Docker access | Container |
 | **worker** | Deployment engine: clones, detects, builds with BuildKit, starts containers, health-checks, routes, and collects logs and metrics. **The only component with Docker access** | Container |
 | **redis** | Build queue and worker heartbeats. Password-protected and bound to `127.0.0.1` | Container |
 | **traefik** | Gateway for deployed services. Routes by host name, only after a health check passes | Container |
@@ -225,7 +226,7 @@ the only component with Docker access, picks it up.
 | **rover-builder** | BuildKit builder used for every customer build: `ROVER_BUILD_MEMORY` / `ROVER_BUILD_CPUS` caps, on the firewalled `rover-build` network. Created by the worker on first build | Container (`buildx_buildkit_rover-builder0`) |
 | **rover-registry** | Private image registry on the `rover-build` network. The builder pushes each image there and Docker pulls only the layers it does not have, instead of receiving the whole image as a tarball. Password-protected (derived from `ROVER_SECRET_KEY`) so no build can read another service's image. Keeps each service's newest build; housekeeping frees the rest. Created by the worker on first build | Container on `127.0.0.1:5055` |
 | **cloudflared** | Public access: a named tunnel for `riteshkr.xyz` (`compose.edge.yml`), or a temporary Quick Tunnel (`tunnel` profile) | Container |
-| **Turso** | System of record: users, workspaces, projects, services, deployments, events and env-var metadata | Hosted (free tier) |
+| **Turso** | System of record: users, workspaces, projects, services, deployments, events, env-var metadata and Rover AI conversations | Hosted (free tier) |
 
 ### Deploy pipeline
 
@@ -609,6 +610,9 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 | Django deploy fails with *"answers 400 Bad Request"* | The app's `ALLOWED_HOSTS` leaves out the service's address. Read it from the environment (see `ROVER_EXTERNAL_HOSTNAME` above) |
 | Dashboard shows *530* errors | Cloudflare cannot reach the tunnel, usually a dropped internet connection. It reconnects on its own; check `docker logs rover-edge-tunnel-1` |
 | Sign-in fails with *"couldn't complete sign-in"* and the API logs `Hrana: http error: timed out` | The Turso database is unreachable from this machine (outage or network). Retry when `curl https://<db>.turso.io/health` answers |
+| All Rover containers are gone, or a build stops with *"failed to receive status: rpc error ... EOF"* | Docker Desktop updated or restarted and the engine went away mid-build. Wait until `docker info` answers, then rebuild with `docker compose --env-file backend\.env -f docker-compose.yml -f compose.edge.yml up -d --build`. Platform data lives in Turso, so nothing is lost; the first build after a reset is slow because the build cache is empty |
+| `api` shows *unhealthy* for a minute or two after start | Its first health checks time out while it connects to Turso and runs migrations. It turns *healthy* by itself once `/api/health` answers 200 |
+| Rover AI says *"not set up on this installation yet"* | `GROQ_API_KEY` is empty in `backend\.env`. Set it and rebuild the `api` container |
 
 ---
 
@@ -642,6 +646,11 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 - Request bodies capped (1 MiB, 25 MiB for the GitHub webhook); signed webhooks, redeliveries do not rebuild
 - Log streams re-check the session every 15 s; unverified custom-domain claims expire after 24 h
 - Secrets printed by an app are masked in its runtime logs
+
+**Rover AI**
+- The Groq key stays on the server; the browser talks only to Rover's API
+- The assistant works through read-only tools scoped to the workspaces the signed-in user belongs to; it cannot deploy or change settings, and sees environment-variable names but never their values
+- Conversations are stored per user and are visible to no one else
 
 **Infrastructure and data**
 - Redis requires a password and listens only on `127.0.0.1`
@@ -734,7 +743,7 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 ```
 .
 ├── frontend/               React + TypeScript + Vite app (Astryx design system)
-├── backend/                FastAPI API, SQLAlchemy models, Alembic migrations, ARQ worker
+├── backend/                FastAPI API, SQLAlchemy models, Alembic migrations, ARQ worker, Rover AI (app/assistant)
 ├── deployment-engine/      Build detection, Dockerfile generation, container hardening, routing
 ├── infrastructure/
 │   ├── docker/             Dockerfiles for api, worker and frontend
@@ -743,7 +752,7 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 │   ├── scripts/            End-to-end deploy check
 │   └── monitoring/         Optional Prometheus / Loki / Grafana (profile "monitoring")
 ├── scripts/                start-rover.ps1, stop-rover.ps1, start-tunnel.ps1, check-rover.ps1
-├── docs/                   Architecture, security, database, build configuration, regions
+├── docs/                   Architecture, security, database, build configuration, regions, Rover AI, audit reports
 ├── docker-compose.yml      Platform definition
 └── compose.edge.yml        Named-tunnel overlay for the public domain
 ```
@@ -761,6 +770,8 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 | [CUSTOM_DOMAIN.md](docs/CUSTOM_DOMAIN.md) | Named Cloudflare Tunnel and DNS setup |
 | [regions.md](docs/regions.md) | Deployment regions and how one becomes deployable |
 | [launch-checklist.md](docs/launch-checklist.md) | Checks before inviting users |
+| [assistant.md](docs/assistant.md) | Rover AI: configuration, tools, where it appears in the UI, storage and tests |
+| [audit/](docs/audit/ROVER_AUDIT_REPORT.md) | Platform audit: security, performance, framework compatibility, test coverage and production readiness |
 
 ---
 
