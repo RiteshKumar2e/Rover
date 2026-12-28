@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.models import User, UserSession
 from app.models.base import utcnow
 from app.security.crypto import hash_token, new_token
+from app.security.ratelimit import client_ip
 
 SESSION_COOKIE = "rover_session"
 
@@ -24,7 +25,7 @@ def create_session(db: Session, user: User, request: Request, response: Response
     token = new_token()
     db.add(UserSession(
         user_id=user.id, token_hash=hash_token(token), expires_at=utcnow() + timedelta(hours=s.session_ttl_hours),
-        ip_address=request.client.host if request.client else None,
+        ip_address=client_ip(request),
         user_agent=(request.headers.get("user-agent") or "")[:400],
     ))
     response.set_cookie(SESSION_COOKIE, token, max_age=s.session_ttl_hours * 3600, httponly=True,

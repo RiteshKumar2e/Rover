@@ -1,7 +1,14 @@
 """Custom-domain edge (Cloudflare Tunnel in front of Traefik). See docs/CUSTOM_DOMAIN.md."""
+import asyncio
+import json
+import re
+import shlex
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.requests import Request
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.core.config import get_settings
 from app.security import ratelimit
@@ -55,6 +62,50 @@ def test_cf_connecting_ip_only_when_trusted(monkeypatch):
     monkeypatch.setattr(s, "trust_cloudflare_headers", True)
     assert ratelimit.client_ip(_req({"cf-connecting-ip": "203.0.113.9"})) == "203.0.113.9"
     assert ratelimit.client_ip(_req({})) == "172.18.0.5"
+
+
+def _forwarded_allow_ips():
+    """The value uvicorn receives from the API image's CMD, after JSON and shell unquoting."""
+    dockerfile = Path(__file__).resolve().parents[2] / "infrastructure" / "docker" / "api.Dockerfile"
+    cmd = json.loads(re.search(r"^CMD (\[.*\])\s*$", dockerfile.read_text(encoding="utf-8"), re.M).group(1))
+    assert cmd[:2] == ["sh", "-c"]
+    flag = "--forwarded-allow-ips="
+    [value] = [a.removeprefix(flag) for a in shlex.split(cmd[2]) if a.startswith(flag)]
+    return value
+
+
+def _client_seen_by_app(peer, forwarded_for):
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["client"][0])
+
+    scope = {"type": "http", "scheme": "http", "client": (peer, 1234),
+             "headers": [(b"x-forwarded-for", forwarded_for.encode())]}
+    asyncio.run(ProxyHeadersMiddleware(app, trusted_hosts=_forwarded_allow_ips())(scope, None, None))
+    return seen[0]
+
+
+def test_forged_x_forwarded_for_entry_is_not_the_client():
+    assert "*" not in _forwarded_allow_ips()
+    # The visitor sent "6.6.6.6"; the proxies appended the real address and their own.
+    assert _client_seen_by_app("172.19.0.5", "6.6.6.6, 203.0.113.9, 172.18.0.5") == "203.0.113.9"
+
+
+def test_x_forwarded_for_from_an_untrusted_peer_is_ignored():
+    assert _client_seen_by_app("198.51.100.7", "6.6.6.6") == "198.51.100.7"
+
+
+@pytest.mark.parametrize(("trusted", "stored"), [(True, "203.0.113.9"), (False, "testclient")])
+def test_session_stores_the_cloudflare_visitor_only_when_trusted(client, monkeypatch, trusted, stored):
+    from app.core.db import SessionLocal
+    from app.models import UserSession
+    from tests.conftest import register
+    monkeypatch.setattr(get_settings(), "trust_cloudflare_headers", trusted)
+    client.headers["CF-Connecting-IP"] = "203.0.113.9"
+    register(client)
+    with SessionLocal() as db:
+        assert {s.ip_address for s in db.query(UserSession)} == {stored}  # "testclient" is TestClient's peer
 
 
 def test_generated_domain_moves_to_the_new_base_domain(user, jobs, monkeypatch):

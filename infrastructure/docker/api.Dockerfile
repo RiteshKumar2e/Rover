@@ -25,4 +25,6 @@ EXPOSE 8000
 # while the others were importing and connecting to Turso, and the restart cost ~45 s of api downtime
 # (2026-12-07). 30 s rides out a slow start; a genuinely hung worker is still replaced.
 ENV ROVER_MIGRATE_ON_START=1 API_WORKERS=3
-CMD ["sh", "-c", "python -m app.prestart && ROVER_STARTUP_DONE=1 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"$API_WORKERS\" --timeout-worker-healthcheck 30 --proxy-headers --forwarded-allow-ips='*'"]
+# --forwarded-allow-ips: Docker's private address pools, never '*'. With '*' uvicorn takes the leftmost
+# X-Forwarded-For entry, which the visitor can forge; with ranges it takes the last untrusted hop.
+CMD ["sh", "-c", "python -m app.prestart && ROVER_STARTUP_DONE=1 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"$API_WORKERS\" --timeout-worker-healthcheck 30 --proxy-headers --forwarded-allow-ips='172.16.0.0/12,192.168.0.0/16'"]
