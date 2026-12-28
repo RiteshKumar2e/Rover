@@ -18,3 +18,5 @@ deployment-engine/tests/fixtures/**/build/
 
 # Personal notes
 /docker.txt
+/ai-team/
+.claude/settings.json.backup-*
