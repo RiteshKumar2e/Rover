@@ -26,6 +26,30 @@ for (const k of ['decisions', 'open']) if (m[k] !== undefined && !(Array.isArray
 if (m.actions !== undefined && !(Array.isArray(m.actions) && m.actions.every((a) => PEOPLE.includes(a?.owner) && str(a?.task)))) errors.push('har action mein sahi owner aur task chahiye');
 if (errors.length) fail('\n  ' + errors.join('\n  '));
 
+// Google Cloud Text-to-Speech (Chirp 3 HD): har agent ki alag, insaan jaisi awaaz. Key sirf env se aati hai aur
+// HTML mein nahi jaati. Key na ho ya Google fail ho toh page browser ki awaaz use karta hai.
+const VOICES = { ritesh: 'Puck', naksha: 'Charon', khoji: 'Aoede', mistri: 'Fenrir', jaanchu: 'Kore', saathi: 'Leda', kaptaan: 'Orus' };
+const key = process.env.GOOGLE_TTS_API_KEY;
+m.lines.forEach((l) => { delete l.audio; });
+if (key) {
+  const say = async (l) => {
+    const r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+      method: 'POST', signal: AbortSignal.timeout(30000),
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
+      body: JSON.stringify({ input: { text: l.text }, voice: { languageCode: 'hi-IN', name: `hi-IN-Chirp3-HD-${VOICES[l.who]}` }, audioConfig: { audioEncoding: 'MP3' } }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.audioContent) throw new Error(`${r.status} ${j.error?.message || 'audio nahi mila'}`);
+    return j.audioContent;
+  };
+  try {
+    const clips = [];
+    for (let i = 0; i < m.lines.length; i += 5) clips.push(...await Promise.all(m.lines.slice(i, i + 5).map(say)));
+    clips.forEach((c, i) => { m.lines[i].audio = c; });
+    console.log(`Google awaaz: ${clips.length} lines`);
+  } catch (e) { console.log('Google awaaz nahi bani, browser ki awaaz chalegi: ' + e.message.replaceAll(key, '***')); }
+} else console.log('GOOGLE_TTS_API_KEY nahi mili, browser ki awaaz chalegi.');
+
 const data = JSON.stringify(m).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const out = file.replace(/\.json$/i, '') + '.html';
 fs.writeFileSync(out, fs.readFileSync(path.join(here, 'room.html'), 'utf8').replace('"__MEETING__"', () => data));
