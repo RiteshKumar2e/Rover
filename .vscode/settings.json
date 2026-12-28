@@ -1,4 +1,7 @@
 {
+  // Do not activate backend/.venv automatically in new terminals.
+  "python.terminal.activateEnvironment": false,
+  "python-envs.terminal.autoActivationType": "off",
   // Docker Compose merge tags (used in infrastructure/compose/*.override.yml); without these the YAML
   // extension marks valid compose files as errors.
   "yaml.customTags": [
