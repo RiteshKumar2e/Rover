@@ -387,6 +387,7 @@ Every setting is documented inline in [`backend/.env.example`](backend/.env.exam
 |---|---|
 | `APP_URL`, `API_URL`, `CORS_ORIGINS` | Public origin of the dashboard; used for e-mail links and OAuth redirects |
 | `COOKIE_SECURE`, `ENFORCE_HTTPS` | Set both to `true` when serving over HTTPS |
+| `TRUST_CLOUDFLARE_HEADERS` | Use `CF-Connecting-IP` as the visitor's address for rate limits and sessions. Enable only when all traffic arrives through Cloudflare; `compose.edge.yml` already sets it |
 | `PLATFORM_ADMINS` | E-mails that can see the **Infrastructure** and **Administration** pages |
 | `ALLOWED_GIT_HOSTS` | Git hosts that public URLs may point to (default: GitHub, GitLab, Bitbucket) |
 | `EMAIL_BACKEND`, `SMTP_*`, `EMAIL_FROM` | `console` prints verification and reset links to the API log; set SMTP for real e-mail |
@@ -643,6 +644,7 @@ A leftover `TRUSTED_REPOS` is ignored (and logged at start-up) unless `REPOSITOR
 **API**
 - Every tenant route checked for cross-tenant access by an automated test
 - Login limited per IP and per account (20 attempts per 15 minutes); CSRF header on state-changing requests
+- `X-Forwarded-For` is trusted only from Docker's private address ranges, so a visitor cannot forge the client IP used for rate limits and sessions
 - Request bodies capped (1 MiB, 25 MiB for the GitHub webhook); signed webhooks, redeliveries do not rebuild
 - Log streams re-check the session every 15 s; unverified custom-domain claims expire after 24 h
 - Secrets printed by an app are masked in its runtime logs
@@ -736,6 +738,14 @@ backend\.venv\Scripts\python infrastructure\scripts\e2e_deploy.py
 docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f infrastructure\compose\e2e.override.yml down
 ```
 
+### Claude Code agents (optional)
+
+[`.claude/`](.claude) holds a [Claude Code](https://claude.com/claude-code) setup for working on this repository. Rover does not need it to run.
+
+- `/team <goal>` takes a feature or fix through audit, your approval, build, independent QA and a log entry.
+- `/meeting <agenda>` has the agents discuss a topic, asks you to decide, and plays the meeting back as an HTML page. It uses the browser's voice unless `GOOGLE_TTS_API_KEY` is set in your shell, in which case the lines are sent to Google Text-to-Speech.
+- A guard hook ([`team-guard.mjs`](.claude/hooks/team-guard.mjs), needs Node.js) blocks access to `.env` files and writing secrets, and asks before pushes, deploys and destructive commands. It matches patterns; it is not a sandbox.
+
 ---
 
 ## 16. Repository layout
@@ -753,6 +763,8 @@ docker compose -p rover-e2e --env-file backend\.env -f docker-compose.yml -f inf
 │   └── monitoring/         Optional Prometheus / Loki / Grafana (profile "monitoring")
 ├── scripts/                start-rover.ps1, stop-rover.ps1, start-tunnel.ps1, check-rover.ps1
 ├── docs/                   Architecture, security, database, build configuration, regions, Rover AI, audit reports
+├── benchmarks/             HTTP load-test results (autocannon)
+├── .claude/                Claude Code agents, skills and guard hook (optional)
 ├── docker-compose.yml      Platform definition
 └── compose.edge.yml        Named-tunnel overlay for the public domain
 ```
